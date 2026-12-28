@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Resolve real project root even when invoked via symlink or alias from any folder
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+cd "$ROOT_DIR"
+
+# Load optional local .env if present
+if [ -f "$ROOT_DIR/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+CMD="${1:-open}"
+
+case "$CMD" in
+  sync)
+    shift || true
+    python3 -m backend.cli preflight "$@"
+    exit 0
+    ;;
+  setup-email|setup)
+    python3 -m backend.cli setup-email
+    exit 0
+    ;;
+  plan|thesis)
+    python3 -m backend.cli "$@"
+    exit 0
+    ;;
+  help|-h|--help)
+    cat <<'EOF'
+dime — Dime! US Portfolio Terminal Workflow
+
+Commands (run from ANY directory):
+  dime                 Launch dashboard immediately & open browser (click "ซิงก์อีเมล Dime!" on UI anytime)
+  dime sync            Sync Gmail/inbox emails + live prices + theses from terminal
+  dime setup-email     One-time setup for Gmail App Password + KKP PDF password
+  dime plan [THB]      Print Dime! rebalance order tickets (default: 15000 THB)
+  dime thesis <TICKER> Scrape & display investment thesis + outbound article links
+EOF
+    exit 0
+    ;;
+  open|start|"")
+    # Free ports 8010/3010 if stale instances exist (macOS BSD compatible)
+    for p in $(lsof -ti:8010 2>/dev/null || true); do kill "$p" 2>/dev/null || true; done
+    for p in $(lsof -ti:3010 2>/dev/null || true); do kill "$p" 2>/dev/null || true; done
+
+    echo "  dime. US Portfolio"
+    echo "  Backend API  : http://127.0.0.1:8010"
+    echo "  Dashboard UI : http://127.0.0.1:3010"
+    echo "  (Click 'ซิงก์อีเมล Dime!' on Dashboard anytime to pull new trades)"
+    echo "  Press Ctrl+C to stop."
+
+    python3 -m uvicorn backend.api:app --host 127.0.0.1 --port 8010 --log-level warning &
+    BACKEND_PID=$!
+
+    cd "$ROOT_DIR/frontend"
+    if [ ! -d "node_modules" ]; then
+      echo "  Installing frontend dependencies..."
+      npm install
+    fi
+    if [ ! -d ".next" ]; then
+      npm run build
+    fi
+    npm run start >/dev/null 2>&1 &
+    FRONTEND_PID=$!
+
+    # Auto-open browser once frontend responds (macOS & Linux)
+    (
+      for _ in $(seq 1 25); do
+        if curl -sf http://127.0.0.1:3010 >/dev/null 2>&1; then
+          if command -v open >/dev/null 2>&1; then
+            open "http://127.0.0.1:3010" 2>/dev/null || true
+          elif command -v xdg-open >/dev/null 2>&1; then
+            xdg-open "http://127.0.0.1:3010" 2>/dev/null || true
+          fi
+          break
+        fi
+        sleep 0.4
+      done
+    ) &
+
+    trap 'kill "$BACKEND_PID" "$FRONTEND_PID" 2>/dev/null || true' EXIT INT TERM
+    wait
+    ;;
+  *)
+    echo "Unknown command: $CMD (try: dime help)"
+    exit 1
+    ;;
+esac
