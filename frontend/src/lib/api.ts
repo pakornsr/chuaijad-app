@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import type {
   AlertRecord,
   BacktestResult,
@@ -13,6 +14,10 @@ import type {
   StrategySettings,
   TransactionRecord,
 } from "./types";
+import { localStore } from "./native/localStore";
+import { nativeOpenExternalUrl } from "./native/nativeBridge";
+
+export const IS_NATIVE = Capacitor.isNativePlatform();
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -35,15 +40,25 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export function openExternalLink(url: string): void {
+  void nativeOpenExternalUrl(url);
+}
+
 export const api = {
+  isNativeAndroid: () => IS_NATIVE,
+
   getSnapshot: (refresh = false) =>
-    apiFetch<PortfolioSnapshot>(`/api/portfolio/snapshot?refresh=${refresh}`),
+    IS_NATIVE
+      ? localStore.getSnapshot(refresh)
+      : apiFetch<PortfolioSnapshot>(`/api/portfolio/snapshot?refresh=${refresh}`),
 
   updateCash: (thb_balance: number, usd_fcd_balance: number) =>
-    apiFetch("/api/portfolio/cash", {
-      method: "PUT",
-      body: JSON.stringify({ thb_balance, usd_fcd_balance }),
-    }),
+    IS_NATIVE
+      ? localStore.updateCash(thb_balance, usd_fcd_balance)
+      : apiFetch("/api/portfolio/cash", {
+          method: "PUT",
+          body: JSON.stringify({ thb_balance, usd_fcd_balance }),
+        }),
 
   upsertHolding: (payload: {
     ticker: string;
@@ -52,10 +67,12 @@ export const api = {
     avg_fx_rate: number;
     notes?: string;
   }) =>
-    apiFetch("/api/portfolio/holdings", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.upsertHolding(payload)
+      : apiFetch("/api/portfolio/holdings", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
 
   bulkSaveDimeHoldings: (payload: {
     holdings: {
@@ -69,18 +86,23 @@ export const api = {
     usd_fcd_balance?: number;
     connection_method?: string;
   }) =>
-    apiFetch<{ status: string; holdings_saved: number }>("/api/dime/holdings/bulk", {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.bulkSaveDimeHoldings(payload)
+      : apiFetch<{ status: string; holdings_saved: number }>("/api/dime/holdings/bulk", {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        }),
 
   smartPasteDime: (raw_text: string) =>
-    apiFetch<ImportPreviewResult>("/api/dime/smart-paste", {
-      method: "POST",
-      body: JSON.stringify({ raw_text }),
-    }),
+    IS_NATIVE
+      ? localStore.smartPasteDime(raw_text)
+      : apiFetch<ImportPreviewResult>("/api/dime/smart-paste", {
+          method: "POST",
+          body: JSON.stringify({ raw_text }),
+        }),
 
   parseDimeScreenshot: (file: File, gemini_api_key = "") => {
+    if (IS_NATIVE) return localStore.parseDimeScreenshot(file, gemini_api_key);
     const fd = new FormData();
     fd.append("file", file);
     fd.append("gemini_api_key", gemini_api_key);
@@ -97,10 +119,12 @@ export const api = {
     pdf_password: string;
     lookback_days: number;
   }) =>
-    apiFetch<ImapSyncResponse>("/api/dime/imap/preview", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.imapPreview(payload)
+      : apiFetch<ImapSyncResponse>("/api/dime/imap/preview", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
 
   imapSync: (payload: {
     email_address: string;
@@ -112,24 +136,34 @@ export const api = {
     enable_auto_sync: boolean;
     replace_existing: boolean;
   }) =>
-    apiFetch<ImapSyncResponse>("/api/dime/imap/sync", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.imapSync(payload)
+      : apiFetch<ImapSyncResponse>("/api/dime/imap/sync", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
 
   deleteHolding: (ticker: string) =>
-    apiFetch(`/api/portfolio/holdings/${encodeURIComponent(ticker)}`, {
-      method: "DELETE",
-    }),
+    IS_NATIVE
+      ? localStore.deleteHolding(ticker)
+      : apiFetch(`/api/portfolio/holdings/${encodeURIComponent(ticker)}`, {
+          method: "DELETE",
+        }),
 
   resetPortfolio: (action: "clear" | "sample", reset_cash = false) =>
-    apiFetch("/api/portfolio/reset", {
-      method: "POST",
-      body: JSON.stringify({ action, reset_cash }),
-    }),
+    IS_NATIVE
+      ? localStore.resetPortfolio(action, reset_cash)
+      : apiFetch("/api/portfolio/reset", {
+          method: "POST",
+          body: JSON.stringify({ action, reset_cash }),
+        }),
 
   getTransactions: (limit = 100) =>
-    apiFetch<{ transactions: TransactionRecord[] }>(`/api/portfolio/transactions?limit=${limit}`),
+    IS_NATIVE
+      ? localStore.getTransactions(limit)
+      : apiFetch<{ transactions: TransactionRecord[] }>(
+          `/api/portfolio/transactions?limit=${limit}`
+        ),
 
   recordTransaction: (payload: {
     ticker: string;
@@ -143,10 +177,12 @@ export const api = {
     used_free_trade?: boolean;
     notes?: string;
   }) =>
-    apiFetch("/api/portfolio/transactions", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.recordTransaction(payload)
+      : apiFetch("/api/portfolio/transactions", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
 
   generateRebalancePlan: (payload: {
     mode: RebalanceMode;
@@ -159,38 +195,50 @@ export const api = {
     override_value_weight?: number;
     override_quality_weight?: number;
   }) =>
-    apiFetch<RebalancePlan>("/api/rebalance/plan", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.generateRebalancePlan(payload)
+      : apiFetch<RebalancePlan>("/api/rebalance/plan", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
 
   listPlans: () =>
-    apiFetch<{ plans: { plan_id: string; created_at: string; status: string; plan: RebalancePlan }[] }>(
-      "/api/rebalance/plans"
-    ),
+    IS_NATIVE
+      ? localStore.listPlans()
+      : apiFetch<{
+          plans: { plan_id: string; created_at: string; status: string; plan: RebalancePlan }[];
+        }>("/api/rebalance/plans"),
 
   executePlan: (planId: string, recordDeposit = true) =>
-    apiFetch<{ status: string; transactions_recorded: number }>(
-      `/api/rebalance/plans/${encodeURIComponent(planId)}/execute`,
-      {
-        method: "POST",
-        body: JSON.stringify({ record_deposit: recordDeposit }),
-      }
-    ),
+    IS_NATIVE
+      ? localStore.executePlan(planId, recordDeposit)
+      : apiFetch<{ status: string; transactions_recorded: number }>(
+          `/api/rebalance/plans/${encodeURIComponent(planId)}/execute`,
+          {
+            method: "POST",
+            body: JSON.stringify({ record_deposit: recordDeposit }),
+          }
+        ),
 
   getScreener: (refresh = false) =>
-    apiFetch<{ count: number; stocks: StockScoreCard[] }>(
-      `/api/universe/screener?refresh=${refresh}`
-    ),
+    IS_NATIVE
+      ? localStore.getScreener(refresh)
+      : apiFetch<{ count: number; stocks: StockScoreCard[] }>(
+          `/api/universe/screener?refresh=${refresh}`
+        ),
 
   addTickerToUniverse: (ticker: string) =>
-    apiFetch<{ added: string; scorecard: StockScoreCard }>("/api/universe/add", {
-      method: "POST",
-      body: JSON.stringify({ ticker }),
-    }),
+    IS_NATIVE
+      ? localStore.addTickerToUniverse(ticker)
+      : apiFetch<{ added: string; scorecard: StockScoreCard }>("/api/universe/add", {
+          method: "POST",
+          body: JSON.stringify({ ticker }),
+        }),
 
   removeTickerFromUniverse: (ticker: string) =>
-    apiFetch(`/api/universe/${encodeURIComponent(ticker)}`, { method: "DELETE" }),
+    IS_NATIVE
+      ? localStore.removeTickerFromUniverse(ticker)
+      : apiFetch(`/api/universe/${encodeURIComponent(ticker)}`, { method: "DELETE" }),
 
   runBacktest: (payload: {
     tickers?: string[];
@@ -206,12 +254,15 @@ export const api = {
     free_trades_per_month: number;
     benchmark: "QQQ" | "SPY";
   }) =>
-    apiFetch<BacktestResult>("/api/backtest/run", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    IS_NATIVE
+      ? localStore.runBacktest(payload)
+      : apiFetch<BacktestResult>("/api/backtest/run", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
 
   previewImport: (file: File, password = "") => {
+    if (IS_NATIVE) return localStore.previewImport(file, password);
     const fd = new FormData();
     fd.append("file", file);
     fd.append("password", password);
@@ -227,72 +278,108 @@ export const api = {
     updateCash: boolean,
     opts?: { connection_method?: string; cash_thb?: number | null; cash_usd_fcd?: number | null }
   ) =>
-    apiFetch<{ status: string; rows_imported: number }>("/api/import/commit", {
-      method: "POST",
-      body: JSON.stringify({
-        rows,
-        replace_existing_holdings: replaceExisting,
-        update_cash_balance: updateCash,
-        connection_method: opts?.connection_method || "pdf_csv",
-        cash_thb: opts?.cash_thb ?? null,
-        cash_usd_fcd: opts?.cash_usd_fcd ?? null,
-      }),
-    }),
+    IS_NATIVE
+      ? localStore.commitImport(rows, replaceExisting, updateCash, opts)
+      : apiFetch<{ status: string; rows_imported: number }>("/api/import/commit", {
+          method: "POST",
+          body: JSON.stringify({
+            rows,
+            replace_existing_holdings: replaceExisting,
+            update_cash_balance: updateCash,
+            connection_method: opts?.connection_method || "pdf_csv",
+            cash_thb: opts?.cash_thb ?? null,
+            cash_usd_fcd: opts?.cash_usd_fcd ?? null,
+          }),
+        }),
 
   getSettings: () =>
-    apiFetch<{ settings: StrategySettings; presets: Record<string, Record<string, number>> }>(
-      "/api/settings"
-    ),
+    IS_NATIVE
+      ? localStore.getSettings()
+      : apiFetch<{ settings: StrategySettings; presets: Record<string, Record<string, number>> }>(
+          "/api/settings"
+        ),
 
   updateSettings: (settings: StrategySettings) =>
-    apiFetch<{ settings: StrategySettings }>("/api/settings", {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    }),
+    IS_NATIVE
+      ? localStore.updateSettings(settings)
+      : apiFetch<{ settings: StrategySettings }>("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify(settings),
+        }),
 
-  getAlerts: () => apiFetch<{ alerts: AlertRecord[] }>("/api/alerts"),
+  getAlerts: () =>
+    IS_NATIVE ? localStore.getAlerts() : apiFetch<{ alerts: AlertRecord[] }>("/api/alerts"),
 
-  ackAlert: (id: number) => apiFetch(`/api/alerts/${id}/ack`, { method: "POST" }),
+  ackAlert: (id: number) =>
+    IS_NATIVE ? localStore.ackAlert(id) : apiFetch(`/api/alerts/${id}/ack`, { method: "POST" }),
 
-  getSchedulerStatus: () => apiFetch<SchedulerStatus>("/api/scheduler/status"),
+  getSchedulerStatus: () =>
+    IS_NATIVE
+      ? localStore.getSchedulerStatus()
+      : apiFetch<SchedulerStatus>("/api/scheduler/status"),
 
   runScanNow: (refresh = false) =>
-    apiFetch<{ status: string; summary: string; alerts_triggered: number }>(
-      `/api/scheduler/run-now?refresh=${refresh}`,
-      { method: "POST" }
-    ),
+    IS_NATIVE
+      ? localStore.runScanNow(refresh)
+      : apiFetch<{ status: string; summary: string; alerts_triggered: number }>(
+          `/api/scheduler/run-now?refresh=${refresh}`,
+          { method: "POST" }
+        ),
 
   getThesis: (ticker: string, refresh = false) =>
-    apiFetch<StockThesis>(
-      `/api/research/thesis/${encodeURIComponent(ticker)}?refresh=${refresh}`
-    ),
+    IS_NATIVE
+      ? localStore.getThesis(ticker, refresh)
+      : apiFetch<StockThesis>(
+          `/api/research/thesis/${encodeURIComponent(ticker)}?refresh=${refresh}`
+        ),
 
   getBatchTheses: (tickers: string[], refresh = false) =>
-    apiFetch<{ theses: Record<string, StockThesis> }>("/api/research/thesis/batch", {
-      method: "POST",
-      body: JSON.stringify({ tickers, refresh }),
-    }),
+    IS_NATIVE
+      ? localStore.getBatchTheses(tickers, refresh)
+      : apiFetch<{ theses: Record<string, StockThesis> }>("/api/research/thesis/batch", {
+          method: "POST",
+          body: JSON.stringify({ tickers, refresh }),
+        }),
 
   syncDimeNow: (lookbackDays = 45) =>
-    apiFetch<{
-      status: string;
-      emails_scanned: number;
-      new_trades_added: number;
-      warnings: string[];
-      message: string;
-      usd_thb_rate: number;
-    }>(`/api/dime/sync-now?lookback_days=${lookbackDays}`, { method: "POST" }),
+    IS_NATIVE
+      ? localStore.syncDimeNow(lookbackDays)
+      : apiFetch<{
+          status: string;
+          emails_scanned: number;
+          new_trades_added: number;
+          warnings: string[];
+          message: string;
+          usd_thb_rate: number;
+        }>(`/api/dime/sync-now?lookback_days=${lookbackDays}`, { method: "POST" }),
+
+  downloadCsv: async (kind: "template" | "transactions") => {
+    if (IS_NATIVE) {
+      await localStore.shareOrDownloadCsv(kind);
+      return;
+    }
+    const href =
+      kind === "template" ? "/api/import/csv-template" : "/api/export/transactions.csv";
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  },
 };
 
 export function fmtTHB(v: number, digits = 0): string {
-  return `฿${v.toLocaleString("en-US", {
+  const sign = v < 0 ? "-" : "";
+  return `${sign}฿${Math.abs(v).toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
 }
 
 export function fmtUSD(v: number, digits = 2): string {
-  return `$${v.toLocaleString("en-US", {
+  const sign = v < 0 ? "-" : "";
+  return `${sign}$${Math.abs(v).toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
@@ -375,7 +462,7 @@ export function sectorColor(sector: string): string {
 export function connectionMethodLabel(method: string): string {
   switch (method) {
     case "gmail_imap":
-      return "Gmail Auto-Sync";
+      return "Email Auto-Sync";
     case "smart_paste":
       return "Smart Paste";
     case "screenshot":

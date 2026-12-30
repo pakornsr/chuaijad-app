@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ResponsiveContainer,
   ScatterChart,
@@ -15,27 +15,12 @@ import {
   BarChart,
   Bar,
 } from "recharts";
-import {
-  ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  Link2,
-  Mail,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { Link2, Mail, RefreshCw, Scale, Trash2 } from "lucide-react";
 import type { EnrichedHolding, PortfolioSnapshot } from "@/lib/types";
-import {
-  api,
-  fmtMoney,
-  fmtPct,
-  fmtTHB,
-  fmtUSD,
-  regimeLabel,
-  regimeTone,
-  signalTone,
-} from "@/lib/api";
+import { api, fmtMoney, fmtPct, fmtTHB, fmtUSD } from "@/lib/api";
 import ThesisPanel from "@/components/ThesisPanel";
+import ApproachBar from "@/components/ApproachBar";
+import { pushBackHandler } from "@/lib/backNav";
 
 interface Props {
   snapshot: PortfolioSnapshot;
@@ -44,16 +29,24 @@ interface Props {
   onOpenConnect: () => void;
   onSyncEmail: () => void;
   syncingEmail: boolean;
+  onSelectApproach: (id: string) => void;
+  switchingApproach: boolean;
   onRefresh: () => void;
 }
 
 const DOT_COLORS: Record<string, string> = {
-  DEEP_GARP_VALUE: "#10B981",
-  ATTRACTIVE_GROWTH: "#E4E4E7",
-  FAIR_VALUE: "#71717A",
-  STRETCHED: "#F59E0B",
-  OVERHEATED: "#EF4444",
+  DEEP_GARP_VALUE: "#4CC38A",
+  ATTRACTIVE_GROWTH: "#F3F2EE",
+  FAIR_VALUE: "#8E8C85",
+  STRETCHED: "#D9A74A",
+  OVERHEATED: "#E87166",
 };
+
+function mosColor(mos: number, regime: string): string {
+  if (regime === "OVERHEATED" || mos < -15) return "text-[#E87166]";
+  if (regime === "STRETCHED" || mos < 0) return "text-[#D9A74A]";
+  return "text-[#4CC38A]";
+}
 
 export default function OverviewTab({
   snapshot,
@@ -62,49 +55,54 @@ export default function OverviewTab({
   onOpenConnect,
   onSyncEmail,
   syncingEmail,
+  onSelectApproach,
+  switchingApproach,
   onRefresh,
 }: Props) {
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
+  const [chartTab, setChartTab] = useState<"alloc" | "map">("alloc");
   const [deleting, setDeleting] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!expandedTicker) return;
+    return pushBackHandler(() => {
+      setExpandedTicker(null);
+      return true;
+    });
+  }, [expandedTicker]);
 
   const lp = snapshot.lifetime;
   const hasLifetime = lp && lp.total_trades > 0;
-  const cumPct =
-    currency === "THB"
+  const totalProfitUsd = hasLifetime ? lp.total_profit_usd : snapshot.total_unrealized_pnl_usd;
+  const totalProfitThb = hasLifetime ? lp.total_profit_thb : snapshot.total_unrealized_pnl_thb;
+  const cumPct = hasLifetime
+    ? currency === "THB"
       ? lp.cumulative_return_peak_thb_pct
-      : lp.cumulative_return_peak_usd_pct;
-  const cumNetPct =
-    currency === "THB"
-      ? lp.cumulative_return_net_thb_pct
-      : lp.cumulative_return_net_usd_pct;
-  const cumProfitAmt =
-    currency === "THB" ? fmtTHB(lp.total_profit_thb, 0) : fmtUSD(lp.total_profit_usd, 2);
-  const cumPositive =
-    (currency === "THB" ? lp.total_profit_thb : lp.total_profit_usd) >= 0;
+      : lp.cumulative_return_peak_usd_pct
+    : snapshot.total_unrealized_pnl_pct;
+  const cumPositive = (currency === "THB" ? totalProfitThb : totalProfitUsd) >= 0;
   const unrPositive = snapshot.total_unrealized_pnl_usd >= 0;
+  const hasRealized = hasLifetime && Math.abs(lp.realized_pnl_usd) >= 0.5;
 
   const scatterData = snapshot.holdings.map((h) => ({
     ticker: h.ticker,
-    name: h.name,
     valueScore: h.scorecard.value_score,
     growthScore: h.scorecard.growth_score,
-    composite: h.scorecard.composite_score,
     weight: Math.max(5, h.current_weight_pct),
     regime: h.scorecard.valuation_regime,
-    peg: h.scorecard.computed_peg,
     mos: h.scorecard.margin_of_safety_pct,
   }));
 
   const allocationBars = [
     ...snapshot.holdings.map((h) => ({
       ticker: h.ticker,
-      Current: h.current_weight_pct,
-      Target: h.target_weight_pct,
+      จริง: h.current_weight_pct,
+      เป้า: h.target_weight_pct,
     })),
     {
       ticker: "CASH",
-      Current: snapshot.current_cash_pct,
-      Target: snapshot.effective_target_cash_pct,
+      จริง: snapshot.current_cash_pct,
+      เป้า: snapshot.effective_target_cash_pct,
     },
   ];
 
@@ -112,6 +110,7 @@ export default function OverviewTab({
     setDeleting(ticker);
     try {
       await api.deleteHolding(ticker);
+      setExpandedTicker(null);
       onRefresh();
     } finally {
       setDeleting(null);
@@ -119,372 +118,274 @@ export default function OverviewTab({
   };
 
   return (
-    <div className="space-y-8">
-      {/* Sample Portfolio Notice */}
-      {snapshot.connection.is_sample && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-[#2E2E34] bg-[#111113] px-4 py-3">
-          <div className="text-xs text-[#A1A1AA]">
-            <span className="font-medium text-[#F4F4F5]">กำลังแสดงพอร์ตตัวอย่าง (Demo)</span> —
-            เชื่อมต่อพอร์ตหุ้น US จริงในแอป Dime! ของคุณเพื่อดูผลตอบแทนและคำสั่งปรับพอร์ตจริง
-          </div>
-          <button
-            onClick={onOpenConnect}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#F4F4F5] px-3.5 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white transition shrink-0"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            เชื่อมพอร์ต Dime! US
-          </button>
-        </div>
-      )}
+    <div className="space-y-4">
+      <ApproachBar
+        activePreset={snapshot.settings.preset}
+        busy={switchingApproach}
+        onSelect={onSelectApproach}
+      />
 
-      {/* Editorial Typographic Portfolio Header (Minimal Dark) */}
-      <section className="border-b border-[#232327] pb-6">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div>
-            <div className="text-[11px] font-medium text-[#71717A] tracking-wider uppercase">
-              Total Portfolio Value · {snapshot.holdings.length} US Holdings
-              {lp.first_trade_date ? ` · Since ${lp.first_trade_date}` : ""}
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span className="text-[36px] sm:text-[42px] font-semibold tracking-tight text-[#F4F4F5] leading-none num">
-                {fmtMoney(snapshot.total_portfolio_usd, snapshot.total_portfolio_thb, currency)}
-              </span>
-              <span className="text-sm text-[#71717A] num">
-                {currency === "THB"
-                  ? fmtUSD(snapshot.total_portfolio_usd)
-                  : fmtTHB(snapshot.total_portfolio_thb)}
-              </span>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-              {hasLifetime && (
-                <>
-                  <span
-                    className={`font-semibold num ${
-                      cumPositive ? "text-[#10B981]" : "text-[#EF4444]"
-                    }`}
-                  >
-                    กำไรสะสมตั้งแต่เริ่มลงทุน {fmtPct(cumPct)} ({cumPositive ? "+" : ""}
-                    {cumProfitAmt})
-                  </span>
-                  <span className="text-[#323238]">|</span>
-                  <span className="text-[#A1A1AA] num">
-                    XIRR {fmtPct(lp.xirr_pct)}/ปี · Net {fmtPct(cumNetPct)}
-                  </span>
-                  <span className="text-[#323238]">|</span>
-                </>
-              )}
-              <span
-                className={`num ${unrPositive ? "text-[#10B981]" : "text-[#EF4444]"}`}
-              >
-                ถืออยู่ {fmtPct(snapshot.total_unrealized_pnl_pct)} (
-                {unrPositive ? "+" : ""}
-                {fmtMoney(
-                  snapshot.total_unrealized_pnl_usd,
-                  snapshot.total_unrealized_pnl_thb,
-                  currency
-                )}
-                )
-              </span>
-              <span className="text-[#323238]">|</span>
-              <span className="text-[#71717A] num">
-                เงินสด {fmtMoney(snapshot.total_cash_usd, snapshot.total_cash_thb, currency)}
-              </span>
-            </div>
-          </div>
-
-          {/* Right Action Block */}
-          <div className="flex flex-col sm:items-end gap-2">
-            <div className="text-xs text-[#A1A1AA] max-w-md sm:text-right leading-relaxed">
-              {snapshot.rebalance_recommended ? (
-                <>
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#F59E0B] mr-1.5 align-middle" />
-                  <span className="font-medium text-[#F4F4F5]">ควรปรับพอร์ต:</span>{" "}
-                  {snapshot.rebalance_reason}
-                </>
-              ) : (
-                <>
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#10B981] mr-1.5 align-middle" />
-                  พอร์ตอยู่ในกรอบ Value &amp; Growth ตามเป้าหมาย
-                </>
+      {/* Calm Minimalist Portfolio Hero */}
+      <section className="card-sheet p-5 space-y-5">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] text-[#8E8C85]">
+              <span>ยอดล่าสุด · {snapshot.holdings.length} หุ้น</span>
+              {snapshot.connection.is_sample && (
+                <button
+                  onClick={onOpenConnect}
+                  className="rounded-full bg-[#D9A74A]/15 px-2.5 py-0.5 text-[12px] font-medium text-[#D9A74A]"
+                >
+                  ตัวอย่าง · เชื่อมพอร์ต
+                </button>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={onGoToRebalance}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white transition"
-              >
-                ดูคำสั่งปรับพอร์ต Dime!
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </button>
-              <button
-                onClick={onSyncEmail}
-                disabled={syncingEmail}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#2E2E34] bg-[#111113] px-3.5 py-2 text-xs font-medium text-[#E4E4E7] hover:bg-[#18181B] disabled:opacity-60 transition"
-              >
-                {syncingEmail ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Mail className="h-3.5 w-3.5" />
-                )}
-                {syncingEmail ? "กำลังซิงก์..." : "ซิงก์อีเมล Dime!"}
-              </button>
-            </div>
-          </div>
-        </div>
 
-        {/* Hairline Key Metrics Row */}
-        <div className="mt-6 pt-4 border-t border-[#1D1D21] grid grid-cols-2 sm:grid-cols-6 gap-4">
-          <div>
-            <div className="text-[11px] text-[#71717A]">กำไรสะสม (Peak)</div>
-            <div
-              className={`mt-0.5 text-lg font-semibold num ${
-                cumPositive ? "text-[#10B981]" : "text-[#EF4444]"
+            <span
+              className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${
+                snapshot.rebalance_recommended ? "text-[#D9A74A]" : "text-[#4CC38A]"
               }`}
             >
-              {hasLifetime ? fmtPct(cumPct) : "—"}
-            </div>
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  snapshot.rebalance_recommended ? "bg-[#D9A74A]" : "bg-[#4CC38A]"
+                }`}
+              />
+              {snapshot.rebalance_recommended ? "ควรจัดพอร์ต" : "สมดุล"}
+            </span>
           </div>
-          <div>
-            <div className="text-[11px] text-[#71717A]">ขายทำกำไรแล้ว</div>
-            <div className="mt-0.5 text-lg font-semibold text-[#10B981] num">
-              {hasLifetime
-                ? `+${fmtMoney(lp.realized_pnl_usd, lp.realized_pnl_thb, currency)}`
-                : "—"}
-            </div>
+
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-[38px] sm:text-[42px] font-bold tracking-[-0.025em] text-[#F3F2EE] leading-none num">
+              {fmtMoney(snapshot.total_portfolio_usd, snapshot.total_portfolio_thb, currency)}
+            </span>
+            <span className="text-[14px] text-[#8E8C85] num">
+              {currency === "THB"
+                ? fmtUSD(snapshot.total_portfolio_usd)
+                : fmtTHB(snapshot.total_portfolio_thb)}
+            </span>
           </div>
-          <div>
-            <div className="text-[11px] text-[#71717A]">Composite Score</div>
-            <div className="mt-0.5 text-lg font-semibold text-[#F4F4F5] num">
-              {snapshot.weighted_composite_score.toFixed(1)}
-              <span className="text-xs font-normal text-[#71717A]"> / 100</span>
+
+          {snapshot.total_cash_thb > 0 && (
+            <div className="text-[13px] text-[#8E8C85] num">
+              หุ้น {fmtMoney(snapshot.total_equity_usd, snapshot.total_equity_thb, currency)} · เงินสด{" "}
+              {fmtMoney(snapshot.total_cash_usd, snapshot.total_cash_thb, currency)}
             </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-[#71717A]">Growth / Value</div>
-            <div className="mt-0.5 text-lg font-semibold text-[#F4F4F5] num">
-              {snapshot.weighted_growth_score.toFixed(0)}
-              <span className="text-xs font-normal text-[#52525B]"> / </span>
-              {snapshot.weighted_value_score.toFixed(0)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-[#71717A]">
-              Max Drift (±{snapshot.settings.drift_threshold_pct}%)
-            </div>
+          )}
+        </div>
+
+        {/* กำไรสะสมทั้งหมด & กำไรปัจจุบัน */}
+        <div className="pt-4 border-t border-white/[0.06] grid grid-cols-2 divide-x divide-white/[0.06] num">
+          <div className="pr-3 space-y-1">
+            <div className="text-[12px] text-[#8E8C85]">กำไรสะสมทั้งหมด</div>
             <div
-              className={`mt-0.5 text-lg font-semibold num ${
+              className={`text-[19px] font-bold leading-tight ${
+                cumPositive ? "text-[#4CC38A]" : "text-[#E87166]"
+              }`}
+            >
+              {cumPositive ? "+" : ""}
+              {fmtMoney(totalProfitUsd, totalProfitThb, currency)}
+            </div>
+            <div className="text-[12px] text-[#8E8C85]">
+              <span className={cumPositive ? "text-[#4CC38A]" : "text-[#E87166]"}>
+                {fmtPct(cumPct)}
+              </span>
+              {hasRealized && (
+                <span>
+                  {" "}· ขายแล้ว {lp.realized_pnl_usd >= 0 ? "+" : ""}
+                  {fmtMoney(lp.realized_pnl_usd, lp.realized_pnl_thb, currency)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="pl-3.5 space-y-1">
+            <div className="text-[12px] text-[#8E8C85]">กำไรปัจจุบัน</div>
+            <div
+              className={`text-[19px] font-bold leading-tight ${
+                unrPositive ? "text-[#4CC38A]" : "text-[#E87166]"
+              }`}
+            >
+              {unrPositive ? "+" : ""}
+              {fmtMoney(
+                snapshot.total_unrealized_pnl_usd,
+                snapshot.total_unrealized_pnl_thb,
+                currency
+              )}
+            </div>
+            <div className="text-[12px] text-[#8E8C85]">
+              <span className={unrPositive ? "text-[#4CC38A]" : "text-[#E87166]"}>
+                {fmtPct(snapshot.total_unrealized_pnl_pct)}
+              </span>
+              <span> · หุ้นที่ถือ</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Functional Action Buttons */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            onClick={onGoToRebalance}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F3F2EE] py-3 text-[14px] font-semibold text-[#0D0E0D] hover:bg-white active:scale-[0.99] transition"
+          >
+            <Scale className="h-4 w-4" strokeWidth={2} />
+            จัดพอร์ต
+          </button>
+          <button
+            onClick={onSyncEmail}
+            disabled={syncingEmail}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-[#1C1E1C] py-3 text-[14px] font-semibold text-[#F3F2EE] hover:bg-[#232523] disabled:opacity-60 active:scale-[0.99] transition"
+          >
+            {syncingEmail ? (
+              <RefreshCw className="h-4 w-4 animate-spin" />
+            ) : (
+              <Mail className="h-4 w-4" strokeWidth={1.9} />
+            )}
+            ซิงก์เมล
+          </button>
+        </div>
+
+        {/* Key Metrics */}
+        <div className="pt-4 border-t border-white/[0.06] grid grid-cols-3 divide-x divide-white/[0.06] text-center">
+          <div className="px-2 space-y-0.5">
+            <div className="text-[12px] text-[#8E8C85]">Score</div>
+            <div className="text-[20px] font-bold text-[#F3F2EE] num">
+              {snapshot.weighted_composite_score.toFixed(0)}
+            </div>
+          </div>
+          <div className="px-2 space-y-0.5">
+            <div className="text-[12px] text-[#8E8C85]">Drift</div>
+            <div
+              className={`text-[20px] font-bold num ${
                 snapshot.max_abs_drift_pct >= snapshot.settings.drift_threshold_pct
-                  ? "text-[#F59E0B]"
-                  : "text-[#10B981]"
+                  ? "text-[#D9A74A]"
+                  : "text-[#4CC38A]"
               }`}
             >
               {snapshot.max_abs_drift_pct.toFixed(1)}%
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-[#71717A]">Dime! Free Trade</div>
-            <div className="mt-0.5 text-lg font-semibold text-[#F4F4F5] num">
-              {snapshot.settings.free_trades_remaining}
-              <span className="text-xs font-normal text-[#71717A]">
-                {" "}
-                / {snapshot.settings.free_trades_per_month}
-              </span>
+          <div className="px-2 space-y-0.5">
+            <div className="text-[12px] text-[#8E8C85]">ฟรีเทรด</div>
+            <div className="text-[20px] font-bold text-[#F3F2EE] num">
+              {snapshot.settings.free_trades_remaining}/{snapshot.settings.free_trades_per_month}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Since-Inception Realized & Dividend Ledger Summary (Minimal Hairline Strip) */}
-      {hasLifetime && (
-        <section className="rounded-lg border border-[#232327] bg-[#111113] p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-medium text-[#F4F4F5]">
-              สรุปกำไรสะสมตั้งแต่เริ่มลงทุน ({lp.first_trade_date} · {lp.total_trades} ไม้)
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#A1A1AA] num">
-              <span>
-                ปันผล{" "}
-                <strong className="text-[#F4F4F5]">
-                  +{fmtMoney(lp.dividends_usd, lp.dividends_thb, currency)}
-                </strong>
-              </span>
-              <span className="text-[#323238]">·</span>
-              <span>
-                ค่าคอมฯ รวม{" "}
-                <strong className="text-[#F4F4F5]">
-                  {fmtMoney(lp.total_fees_usd, lp.total_fees_thb, currency)}
-                </strong>
-              </span>
-              {lp.closed_positions_count > 0 && (
-                <>
-                  <span className="text-[#323238]">·</span>
-                  <span>
-                    Win Rate{" "}
-                    <strong className="text-[#10B981]">
-                      {lp.closed_winners_count}/{lp.closed_positions_count} (
-                      {lp.win_rate_pct.toFixed(0)}%)
-                    </strong>
-                  </span>
-                </>
-              )}
-            </div>
+      {/* Chart Card */}
+      <section className="card-sheet p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="inline-flex rounded-full bg-white/[0.04] p-0.5 text-[13px]">
+            <button
+              onClick={() => setChartTab("alloc")}
+              className={`rounded-full px-3.5 py-1 font-medium transition ${
+                chartTab === "alloc" ? "bg-[#282A28] text-[#F3F2EE]" : "text-[#8E8C85]"
+              }`}
+            >
+              สัดส่วน
+            </button>
+            <button
+              onClick={() => setChartTab("map")}
+              className={`rounded-full px-3.5 py-1 font-medium transition ${
+                chartTab === "map" ? "bg-[#282A28] text-[#F3F2EE]" : "text-[#8E8C85]"
+              }`}
+            >
+              คุ้ม×โต
+            </button>
           </div>
 
-          {lp.realized_by_ticker.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#1D1D21]">
-              <span className="text-[11px] text-[#71717A]">กำไรที่ขายไปแล้ว:</span>
-              {lp.realized_by_ticker.map((r) => (
-                <span
-                  key={r.ticker}
-                  className="inline-flex items-center gap-1.5 rounded border border-[#232327] bg-[#161619] px-2.5 py-1 text-xs num"
-                >
-                  <span className="font-semibold text-[#F4F4F5]">{r.ticker}</span>
-                  <span className={r.realized_pnl_usd >= 0 ? "text-[#10B981]" : "text-[#EF4444]"}>
-                    {r.realized_pnl_usd >= 0 ? "+" : ""}
-                    {fmtMoney(r.realized_pnl_usd, r.realized_pnl_thb, currency)}
-                  </span>
-                  <span className="text-[10px] text-[#71717A]">({fmtPct(r.return_pct)})</span>
-                </span>
-              ))}
+          {chartTab === "alloc" ? (
+            <div className="flex items-center gap-3 text-[12px] text-[#8E8C85]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[3px] bg-[#5D5B55]" /> จริง
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[3px] bg-[#F3F2EE]" /> เป้า
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 text-[12px] text-[#8E8C85]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#4CC38A]" /> คุ้ม
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#E87166]" /> แพง
+              </span>
             </div>
           )}
-        </section>
-      )}
+        </div>
 
-      {/* Two Minimal Dark Charts */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="rounded-lg border border-[#232327] bg-[#111113] p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <div>
-              <h2 className="text-sm font-medium text-[#F4F4F5]">
-                สัดส่วนปัจจุบัน vs เป้าหมาย (%)
-              </h2>
-              <p className="text-xs text-[#71717A] mt-0.5">
-                จำกัดรายตัวไม่เกิน {snapshot.settings.max_position_weight_pct}% · กลุ่มอุตสาหกรรม{" "}
-                {snapshot.settings.max_sector_weight_pct}%
-              </p>
-            </div>
-            <div className="flex items-center gap-3 text-[11px] text-[#A1A1AA]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#52525B]" /> ปัจจุบัน
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#F4F4F5]" /> เป้าหมาย
-              </span>
-            </div>
-          </div>
-          <div className="h-64 w-full">
+        <div className="h-52 w-full">
+          {chartTab === "alloc" ? (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={allocationBars} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
-                <CartesianGrid stroke="#1D1D21" vertical={false} />
+              <BarChart data={allocationBars} margin={{ top: 4, right: 6, left: -18, bottom: 0 }}>
+                <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
                 <XAxis
                   dataKey="ticker"
-                  stroke="#71717A"
+                  stroke="#8E8C85"
                   tickLine={false}
-                  axisLine={{ stroke: "#232327" }}
+                  axisLine={{ stroke: "rgba(255,255,255,0.08)" }}
                   fontSize={11}
                 />
                 <YAxis
-                  stroke="#71717A"
+                  stroke="#8E8C85"
                   tickLine={false}
                   axisLine={false}
                   fontSize={11}
                   unit="%"
                 />
                 <Tooltip
-                  cursor={{ fill: "#18181B" }}
+                  cursor={{ fill: "rgba(255,255,255,0.04)", stroke: "none" }}
                   contentStyle={{
-                    backgroundColor: "#111113",
-                    borderColor: "#2E2E34",
-                    borderRadius: "6px",
+                    backgroundColor: "#151615",
+                    borderColor: "rgba(255,255,255,0.1)",
+                    borderRadius: "12px",
                     fontSize: "12px",
-                    color: "#F4F4F5",
+                    color: "#F3F2EE",
                   }}
                   formatter={(value) => `${Number(value).toFixed(1)}%`}
                 />
-                <Bar dataKey="Current" name="ปัจจุบัน" fill="#52525B" radius={[2, 2, 0, 0]} />
-                <Bar dataKey="Target" name="เป้าหมาย" fill="#F4F4F5" radius={[2, 2, 0, 0]} />
+                <Bar dataKey="จริง" fill="#5D5B55" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="เป้า" fill="#F3F2EE" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[#232327] bg-[#111113] p-5">
-          <div className="flex items-baseline justify-between mb-4">
-            <div>
-              <h2 className="text-sm font-medium text-[#F4F4F5]">แผนที่ Value vs. Growth</h2>
-              <p className="text-xs text-[#71717A] mt-0.5">
-                ขวาบน = โตแรงและราคาคุ้มค่า · ซ้ายบน = โตดีแต่ราคาตึงตัว
-              </p>
-            </div>
-            <div className="flex items-center gap-3 text-[11px] text-[#A1A1AA]">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-[#10B981]" /> คุ้มค่า
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-[#EF4444]" /> ตึงตัว
-              </span>
-            </div>
-          </div>
-          <div className="h-64 w-full">
+          ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 14, right: 18, bottom: 18, left: -12 }}>
-                <CartesianGrid stroke="#1D1D21" />
+              <ScatterChart margin={{ top: 12, right: 16, bottom: 8, left: -14 }}>
+                <CartesianGrid stroke="rgba(255,255,255,0.05)" />
                 <XAxis
                   type="number"
                   dataKey="valueScore"
                   domain={[0, 100]}
-                  stroke="#71717A"
+                  stroke="#8E8C85"
                   tickLine={false}
-                  axisLine={{ stroke: "#232327" }}
+                  axisLine={{ stroke: "rgba(255,255,255,0.08)" }}
                   fontSize={11}
-                  label={{
-                    value: "Value Score",
-                    position: "bottom",
-                    offset: 2,
-                    fill: "#71717A",
-                    fontSize: 11,
-                  }}
                 />
                 <YAxis
                   type="number"
                   dataKey="growthScore"
                   domain={[0, 100]}
-                  stroke="#71717A"
+                  stroke="#8E8C85"
                   tickLine={false}
-                  axisLine={{ stroke: "#232327" }}
+                  axisLine={false}
                   fontSize={11}
-                  label={{
-                    value: "Growth",
-                    angle: -90,
-                    position: "insideLeft",
-                    offset: 18,
-                    fill: "#71717A",
-                    fontSize: 11,
-                  }}
                 />
-                <ZAxis type="number" dataKey="weight" range={[80, 320]} />
-                <ReferenceLine x={50} stroke="#2E2E34" strokeDasharray="3 3" />
-                <ReferenceLine y={55} stroke="#2E2E34" strokeDasharray="3 3" />
+                <ZAxis type="number" dataKey="weight" range={[70, 260]} />
+                <ReferenceLine x={50} stroke="rgba(255,255,255,0.1)" strokeDasharray="3 3" />
+                <ReferenceLine y={55} stroke="rgba(255,255,255,0.1)" strokeDasharray="3 3" />
                 <Tooltip
-                  cursor={{ strokeDasharray: "3 3", stroke: "#3F3F46" }}
+                  cursor={{ strokeDasharray: "3 3", stroke: "#5D5B55" }}
                   content={({ active, payload }) => {
                     if (!active || !payload?.length) return null;
                     const d = payload[0].payload;
                     return (
-                      <div className="rounded-md border border-[#2E2E34] bg-[#111113] px-3 py-2 text-xs">
-                        <div className="font-semibold text-[#F4F4F5]">
-                          {d.ticker}{" "}
-                          <span className="font-normal text-[#71717A]">{d.name}</span>
-                        </div>
-                        <div className="mt-1 space-y-0.5 text-[#A1A1AA] num">
-                          <div>
-                            Growth {d.growthScore} · Value {d.valueScore} · Score {d.composite}
-                          </div>
-                          <div>
-                            PEG {d.peg ? d.peg.toFixed(2) : "—"} · MoS {fmtPct(d.mos)}
-                          </div>
+                      <div className="rounded-xl border border-white/10 bg-[#151615] px-3 py-2 text-[12px] num">
+                        <div className="font-bold text-[#F3F2EE]">{d.ticker}</div>
+                        <div className="text-[#8E8C85]">
+                          G {d.growthScore} · V {d.valueScore} · MoS {fmtPct(d.mos)}
                         </div>
                       </div>
                     );
@@ -495,337 +396,148 @@ export default function OverviewTab({
                   label={{
                     dataKey: "ticker",
                     position: "top",
-                    fill: "#E4E4E7",
-                    fontSize: 10,
+                    fill: "#F3F2EE",
+                    fontSize: 11,
                     fontWeight: 600,
                   }}
                 >
                   {scatterData.map((entry, idx) => (
                     <Cell
                       key={idx}
-                      fill={DOT_COLORS[entry.regime] || "#E4E4E7"}
-                      fillOpacity={0.9}
+                      fill={DOT_COLORS[entry.regime] || "#F3F2EE"}
+                      fillOpacity={0.92}
                     />
                   ))}
                 </Scatter>
               </ScatterChart>
             </ResponsiveContainer>
-          </div>
+          )}
         </div>
       </section>
 
-      {/* Holdings Table with Expandable Valuation + Scraped Investment Thesis & Link-Outs */}
-      <section className="rounded-lg border border-[#232327] bg-[#111113] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-[#1D1D21]">
-          <div>
-            <h2 className="text-sm font-medium text-[#F4F4F5]">หุ้นในพอร์ต (US Equities)</h2>
-            <p className="text-xs text-[#71717A]">
-              คลิกที่แต่ละหุ้นเพื่อดู Fair Value, Investment Thesis และลิงก์บทวิเคราะห์ต้นฉบับ
-            </p>
-          </div>
-          <div className="text-xs text-[#71717A] num">
-            FX ฿{snapshot.usd_thb_rate.toFixed(2)} / USD
-          </div>
-        </div>
-
+      {/* Clean Ticker-Only Holdings List */}
+      <section className="card-sheet overflow-hidden">
         {snapshot.holdings.length === 0 ? (
-          <div className="px-6 py-14 text-center">
-            <p className="text-sm text-[#A1A1AA]">ยังไม่มีหุ้นในพอร์ต</p>
+          <div className="px-6 py-12 text-center space-y-3">
+            <p className="text-[14px] text-[#8E8C85]">ยังไม่มีหุ้นในพอร์ต</p>
             <button
               onClick={onOpenConnect}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B]"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#F3F2EE] px-5 py-2.5 text-[14px] font-semibold text-[#0D0E0D]"
             >
-              <Link2 className="h-3.5 w-3.5" /> เชื่อมต่อพอร์ต Dime! US
+              <Link2 className="h-4 w-4" /> เชื่อม Dime!
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#1D1D21] text-[11px] font-medium text-[#71717A]">
-                <tr>
-                  <th className="px-5 py-3">หุ้น</th>
-                  <th className="px-3 py-3 text-right">จำนวน / ราคา</th>
-                  <th className="px-3 py-3 text-right">มูลค่า ({currency})</th>
-                  <th className="px-3 py-3 text-right">กำไร/ขาดทุน</th>
-                  <th className="px-3 py-3 text-right">จริง / เป้า</th>
-                  <th className="px-3 py-3 text-right">Drift</th>
-                  <th className="px-3 py-3 text-right">G / V / Score</th>
-                  <th className="px-3 py-3 text-right">Fair Val / Dime Tgt</th>
-                  <th className="px-3 py-3 text-left">สถานะ</th>
-                  <th className="px-4 py-3 text-right"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1C1C20]">
-                {snapshot.holdings.map((h: EnrichedHolding) => {
-                  const sc = h.scorecard;
-                  const isOpen = expandedTicker === h.ticker;
-                  const isPos = h.unrealized_pnl_usd >= 0;
-                  return (
-                    <React.Fragment key={h.ticker}>
-                      <tr
-                        onClick={() => setExpandedTicker(isOpen ? null : h.ticker)}
-                        className="hover:bg-[#17171A] cursor-pointer transition-colors"
-                      >
-                        <td className="px-5 py-3.5">
-                          <div className="flex items-center gap-2">
-                            {isOpen ? (
-                              <ChevronUp className="h-3.5 w-3.5 text-[#A1A1AA]" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5 text-[#52525B]" />
-                            )}
-                            <div>
-                              <div className="font-semibold text-[#F4F4F5] text-[13px]">
-                                {h.ticker}
-                              </div>
-                              <div className="text-[11px] text-[#71717A] max-w-[140px] truncate">
-                                {h.name}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5 text-right num">
-                          <div className="text-[#E4E4E7]">{h.shares.toFixed(4)}</div>
-                          <div className="text-[11px] text-[#71717A]">
+          <div className="divide-y divide-white/[0.06]">
+            {snapshot.holdings.map((h: EnrichedHolding) => {
+              const sc = h.scorecard;
+              const isOpen = expandedTicker === h.ticker;
+              const isPos = h.unrealized_pnl_usd >= 0;
+              return (
+                <div key={h.ticker}>
+                  <div
+                    onClick={() => setExpandedTicker(isOpen ? null : h.ticker)}
+                    className="px-4 sm:px-5 py-4 hover:bg-white/[0.025] active:bg-white/[0.04] cursor-pointer transition-colors space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-2.5">
+                          <span className="font-bold text-[18px] tracking-[-0.01em] text-[#F3F2EE] leading-tight">
+                            {h.ticker}
+                          </span>
+                          <span className="text-[13px] text-[#8E8C85] num">
                             {fmtUSD(h.price_usd)}{" "}
                             <span
                               className={
-                                sc.day_change_pct >= 0 ? "text-[#10B981]" : "text-[#EF4444]"
+                                sc.day_change_pct >= 0 ? "text-[#4CC38A]" : "text-[#E87166]"
                               }
                             >
                               {fmtPct(sc.day_change_pct)}
                             </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5 text-right font-medium text-[#F4F4F5] num">
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 num">
+                        <div className="font-bold text-[17px] text-[#F3F2EE] leading-tight">
                           {fmtMoney(h.market_value_usd, h.market_value_thb, currency)}
-                        </td>
-                        <td className="px-3 py-3.5 text-right num">
-                          <div
-                            className={`font-medium ${
-                              isPos ? "text-[#10B981]" : "text-[#EF4444]"
-                            }`}
-                          >
-                            {fmtPct(h.unrealized_pnl_pct)}
-                          </div>
-                          <div className="text-[11px] text-[#71717A]">
-                            {isPos ? "+" : ""}
-                            {fmtMoney(h.unrealized_pnl_usd, h.unrealized_pnl_thb, currency)}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5 text-right num text-[#A1A1AA]">
-                          <span>{h.current_weight_pct.toFixed(1)}%</span>
-                          <span className="mx-1 text-[#3F3F46]">/</span>
-                          <span className="font-medium text-[#F4F4F5]">
-                            {h.target_weight_pct.toFixed(1)}%
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-right num">
-                          <span
-                            className={
-                              Math.abs(h.drift_pct) >= snapshot.settings.drift_threshold_pct
-                                ? h.drift_pct > 0
-                                  ? "font-medium text-[#EF4444]"
-                                  : "font-medium text-[#10B981]"
-                                : "text-[#A1A1AA]"
-                            }
-                          >
-                            {fmtPct(h.drift_pct)}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-right mono-num text-[11px]">
-                          <span className="text-[#A1A1AA]">{sc.growth_score.toFixed(0)}</span>
-                          <span className="text-[#3F3F46]"> / </span>
-                          <span className="text-[#A1A1AA]">{sc.value_score.toFixed(0)}</span>
-                          <span className="text-[#3F3F46]"> / </span>
-                          <span className="font-semibold text-[#F4F4F5]">
-                            {sc.composite_score.toFixed(0)}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-right num">
-                          <div className="text-[#F4F4F5] font-medium">
-                            {fmtUSD(sc.fair_value_usd)}{" "}
-                            <span
-                              className={`text-[10px] ${
-                                sc.margin_of_safety_pct >= 0 ? "text-[#10B981]" : "text-[#F59E0B]"
-                              }`}
-                            >
-                              ({fmtPct(sc.margin_of_safety_pct)})
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-[#71717A]">
-                            {sc.analyst_target_usd
-                              ? `Wall St. ${fmtUSD(sc.analyst_target_usd)}`
-                              : `PEG ${sc.computed_peg ? sc.computed_peg.toFixed(2) : "—"}`}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5">
-                          <div className="flex flex-col items-start gap-0.5">
-                            <span
-                              className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${regimeTone(
-                                sc.valuation_regime
-                              )}`}
-                            >
-                              {regimeLabel(sc.valuation_regime)}
-                            </span>
-                            <span className={`text-[10px] ${signalTone(sc.action_signal)}`}>
-                              {sc.action_signal.replaceAll("_", " ")}
-                            </span>
-                          </div>
-                        </td>
-                        <td
-                          className="px-4 py-3.5 text-right"
-                          onClick={(e) => e.stopPropagation()}
+                        </div>
+                        <div
+                          className={`text-[13px] font-semibold mt-0.5 ${
+                            isPos ? "text-[#4CC38A]" : "text-[#E87166]"
+                          }`}
                         >
-                          <button
-                            disabled={deleting === h.ticker}
-                            onClick={() => handleDelete(h.ticker)}
-                            title="ลบออกจากพอร์ต"
-                            className="rounded p-1 text-[#52525B] hover:text-[#EF4444] transition"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                      {isOpen && (
-                        <tr className="bg-[#0D0D0F]">
-                          <td colSpan={10} className="px-7 py-5 border-t border-[#1D1D21] space-y-5">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs pb-4 border-b border-[#1D1D21]">
-                              <div className="space-y-1.5">
-                                <div className="text-[11px] font-medium text-[#F4F4F5]">
-                                  Growth &amp; Margins
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>Revenue Growth YoY</span>
-                                  <span className="num text-[#F4F4F5]">
-                                    {fmtPct(sc.revenue_growth_pct)}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>EPS Growth</span>
-                                  <span className="num text-[#F4F4F5]">
-                                    {fmtPct(sc.eps_growth_pct)}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>Rule of 40</span>
-                                  <span className="num font-medium text-[#F4F4F5]">
-                                    {sc.rule_of_40.toFixed(1)}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>Gross / Operating Margin</span>
-                                  <span className="num text-[#F4F4F5]">
-                                    {sc.gross_margin_pct.toFixed(1)}% /{" "}
-                                    {sc.operating_margin_pct.toFixed(1)}%
-                                  </span>
-                                </div>
-                              </div>
+                          {fmtPct(h.unrealized_pnl_pct)}
+                        </div>
+                      </div>
+                    </div>
 
-                              <div className="space-y-1.5">
-                                <div className="text-[11px] font-medium text-[#F4F4F5]">
-                                  3-Model Valuation vs. Dime! Target
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>Value+Growth Fair Value</span>
-                                  <span className="num font-semibold text-[#10B981]">
-                                    {fmtUSD(sc.fair_value_usd)} (MoS {fmtPct(sc.margin_of_safety_pct)})
-                                  </span>
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>DCF (35%) · GARP P/E (35%)</span>
-                                  <span className="num text-[#F4F4F5]">
-                                    {fmtUSD(sc.dcf_fair_value_usd)} · {fmtUSD(sc.garp_pe_fair_value_usd)}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>
-                                    Wall St. / Dime! Target
-                                    {sc.analyst_count > 0 ? ` (${sc.analyst_count})` : ""}
-                                  </span>
-                                  <span className="num text-[#F4F4F5]">
-                                    {sc.analyst_target_usd ? fmtUSD(sc.analyst_target_usd) : "—"}
-                                    {sc.analyst_target_low_usd && sc.analyst_target_high_usd
-                                      ? ` (${fmtUSD(sc.analyst_target_low_usd, 0)}–${fmtUSD(
-                                          sc.analyst_target_high_usd,
-                                          0
-                                        )})`
-                                      : ""}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between text-[#A1A1AA]">
-                                  <span>Forward P/E · PEG · ต้นทุนคุณ</span>
-                                  <span className="num text-[#F4F4F5]">
-                                    {sc.forward_pe ? `${sc.forward_pe.toFixed(1)}x` : "—"} ·{" "}
-                                    {sc.computed_peg ? `${sc.computed_peg.toFixed(2)}` : "—"} ·{" "}
-                                    {fmtUSD(h.avg_cost_usd)}
-                                  </span>
-                                </div>
-                                {sc.valuation_method_note && (
-                                  <div className="text-[10px] text-[#71717A] pt-0.5">
-                                    {sc.valuation_method_note}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="space-y-1.5">
-                                <div className="text-[11px] font-medium text-[#F4F4F5]">
-                                  เหตุผลการประเมิน
-                                </div>
-                                <ul className="space-y-1 text-[#A1A1AA] list-disc pl-4 leading-relaxed">
-                                  {sc.rationale.map((line, i) => (
-                                    <li key={i}>{line}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            </div>
-
-                            {/* Live Scraped Investment Thesis & Outbound Research Links */}
-                            <ThesisPanel ticker={h.ticker} />
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* Compact Sector Exposure Strip */}
-      <section className="rounded-lg border border-[#232327] bg-[#111113] p-5">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-xs font-medium text-[#F4F4F5]">
-            สัดส่วนกลุ่มอุตสาหกรรม (จำกัดไม่เกิน {snapshot.settings.max_sector_weight_pct}%)
-          </h3>
-          <span className="text-[11px] text-[#71717A]">ปัจจุบัน → เป้าหมาย</span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3">
-          {Object.entries(snapshot.sector_exposure)
-            .sort((a, b) => b[1].current_pct - a[1].current_pct)
-            .map(([sector, exp]) => {
-              const over = exp.current_pct > snapshot.settings.max_sector_weight_pct;
-              return (
-                <div key={sector} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#A1A1AA] truncate">{sector}</span>
-                    <span
-                      className={`num font-medium ${over ? "text-[#EF4444]" : "text-[#F4F4F5]"}`}
-                    >
-                      {exp.current_pct.toFixed(1)}% → {exp.target_pct.toFixed(1)}%
-                    </span>
+                    <div className="flex items-center justify-between text-[13px] text-[#8E8C85] num">
+                      <span>
+                        <span className="text-[#F3F2EE] font-medium">
+                          {h.current_weight_pct.toFixed(0)}%
+                        </span>
+                        <span> → {h.target_weight_pct.toFixed(0)}%</span>
+                        <span className="text-[#5D5B55]"> · </span>
+                        <span>Score {sc.composite_score.toFixed(0)}</span>
+                      </span>
+                      <span>
+                        <span className="text-[#C5C2BA]">{fmtUSD(sc.fair_value_usd, 0)}</span>{" "}
+                        <span className={`font-medium ${mosColor(sc.margin_of_safety_pct, sc.valuation_regime)}`}>
+                          {fmtPct(sc.margin_of_safety_pct)}
+                        </span>
+                      </span>
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#1F1F23] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${over ? "bg-[#EF4444]" : "bg-[#E4E4E7]"}`}
-                      style={{ width: `${Math.min(100, exp.current_pct)}%` }}
-                    />
-                  </div>
+
+                  {isOpen && (
+                    <div className="bg-[#101110] px-4 sm:px-5 py-4 border-t border-white/[0.06] space-y-4 text-[14px]">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pb-3 border-b border-white/[0.06] num">
+                        <div>
+                          <div className="text-[12px] text-[#8E8C85]">Rev / R40</div>
+                          <div className="text-[#F3F2EE] font-semibold mt-0.5">
+                            {fmtPct(sc.revenue_growth_pct)} · {sc.rule_of_40.toFixed(0)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[12px] text-[#8E8C85]">P/E · PEG</div>
+                          <div className="text-[#F3F2EE] font-semibold mt-0.5">
+                            {sc.forward_pe ? `${sc.forward_pe.toFixed(1)}x` : "—"} ·{" "}
+                            {sc.computed_peg ? sc.computed_peg.toFixed(2) : "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[12px] text-[#8E8C85]">Wall St.</div>
+                          <div className="text-[#F3F2EE] font-semibold mt-0.5">
+                            {sc.analyst_target_usd ? fmtUSD(sc.analyst_target_usd, 0) : "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[12px] text-[#8E8C85]">ต้นทุน ({h.shares.toFixed(2)})</div>
+                          <div className="text-[#F3F2EE] font-semibold mt-0.5">
+                            {fmtUSD(h.avg_cost_usd)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <ThesisPanel ticker={h.ticker} compact />
+
+                      <div className="flex justify-end">
+                        <button
+                          disabled={deleting === h.ticker}
+                          onClick={() => handleDelete(h.ticker)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E87166]/25 bg-[#E87166]/10 px-3.5 py-2 text-[12px] font-medium text-[#E87166]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> ลบ {h.ticker}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
-        </div>
+          </div>
+        )}
       </section>
     </div>
   );

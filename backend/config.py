@@ -34,8 +34,58 @@ DEFAULT_TIMEZONE = "Asia/Bangkok"
 DEFAULT_SCAN_HOUR_ICT = 20  # 20:00 ICT — just ahead of US market open (20:30/21:30 ICT)
 DEFAULT_SCAN_MINUTE_ICT = 0
 
-# Strategy presets tuned for Value-Disciplined US Growth ("GARP+")
+# Strategy presets (Investment Approaches)
 STRATEGY_PRESETS: dict[str, dict[str, float]] = {
+    "vi_growth": {
+        "growth_weight": 0.45,
+        "value_weight": 0.45,
+        "quality_weight": 0.10,
+        "drift_threshold_pct": 4.5,
+        "max_position_weight_pct": 18.0,
+        "min_position_weight_pct": 3.0,
+        "max_sector_weight_pct": 45.0,
+        "target_cash_pct": 5.0,
+    },
+    "deep_vi": {
+        "growth_weight": 0.20,
+        "value_weight": 0.60,
+        "quality_weight": 0.20,
+        "drift_threshold_pct": 4.0,
+        "max_position_weight_pct": 16.0,
+        "min_position_weight_pct": 3.0,
+        "max_sector_weight_pct": 40.0,
+        "target_cash_pct": 8.0,
+    },
+    "hyper_growth": {
+        "growth_weight": 0.65,
+        "value_weight": 0.20,
+        "quality_weight": 0.15,
+        "drift_threshold_pct": 5.5,
+        "max_position_weight_pct": 22.0,
+        "min_position_weight_pct": 3.0,
+        "max_sector_weight_pct": 55.0,
+        "target_cash_pct": 3.0,
+    },
+    "quality_moat": {
+        "growth_weight": 0.30,
+        "value_weight": 0.30,
+        "quality_weight": 0.40,
+        "drift_threshold_pct": 5.0,
+        "max_position_weight_pct": 18.0,
+        "min_position_weight_pct": 3.0,
+        "max_sector_weight_pct": 45.0,
+        "target_cash_pct": 5.0,
+    },
+    "defensive_core": {
+        "growth_weight": 0.20,
+        "value_weight": 0.40,
+        "quality_weight": 0.40,
+        "drift_threshold_pct": 4.0,
+        "max_position_weight_pct": 14.0,
+        "min_position_weight_pct": 3.0,
+        "max_sector_weight_pct": 35.0,
+        "target_cash_pct": 10.0,
+    },
     "balanced_garp": {
         "growth_weight": 0.45,
         "value_weight": 0.45,

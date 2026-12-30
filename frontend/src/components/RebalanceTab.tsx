@@ -1,74 +1,57 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Copy, RefreshCw } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  Copy,
+  Minus,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+} from "lucide-react";
 import type { PortfolioSnapshot, RebalanceMode, RebalancePlan, StockThesis } from "@/lib/types";
 import { api, fmtTHB, fmtUSD } from "@/lib/api";
 import ThesisPanel from "@/components/ThesisPanel";
+import ApproachBar from "@/components/ApproachBar";
 
 interface Props {
   snapshot: PortfolioSnapshot;
+  onSelectApproach: (id: string) => void;
+  switchingApproach: boolean;
   onPlanExecuted: () => void;
 }
 
-const MODES: { id: RebalanceMode; title: string; subtitle: string }[] = [
-  {
-    id: "smart_hybrid",
-    title: "Smart Hybrid",
-    subtitle: "ใช้เงินใหม่ก่อน ขายเฉพาะตัวที่เกินกรอบ แพงเกินจริง หรือพื้นฐานเสีย",
-  },
-  {
-    id: "cash_flow_only",
-    title: "DCA Only (ไม่ขาย)",
-    subtitle: "นำเงินใหม่เติมเฉพาะตัวที่สัดส่วนต่ำและคุ้มค่า ไม่ขายเพื่อลดค่าคอมฯ",
-  },
-  {
-    id: "full_precision",
-    title: "Full Precision",
-    subtitle: "ปรับทุกตัวกลับเข้าสัดส่วนเป้าหมายแบบละเอียดทั้งซื้อและขาย",
-  },
+const MODES: { id: RebalanceMode; title: string }[] = [
+  { id: "smart_hybrid", title: "สมดุล" },
+  { id: "cash_flow_only", title: "DCA" },
+  { id: "full_precision", title: "เป๊ะ" },
 ];
 
-export default function RebalanceTab({ snapshot, onPlanExecuted }: Props) {
+export default function RebalanceTab({
+  snapshot,
+  onSelectApproach,
+  switchingApproach,
+  onPlanExecuted,
+}: Props) {
   const [mode, setMode] = useState<RebalanceMode>("smart_hybrid");
-  const [newDepositThb, setNewDepositThb] = useState<number>(
-    snapshot.settings.default_monthly_dca_thb || 15000
+  const [depositInput, setDepositInput] = useState<string>(
+    String(snapshot.settings.default_monthly_dca_thb || 15000)
   );
+  const newDepositThb = Number.parseFloat(depositInput) || 0;
   const [useExistingCash, setUseExistingCash] = useState<boolean>(true);
   const [freeTrades, setFreeTrades] = useState<number>(snapshot.settings.free_trades_remaining);
   const [selectedRotations, setSelectedRotations] = useState<string[]>([]);
-  const [customTilt, setCustomTilt] = useState<boolean>(false);
-  const [growthPct, setGrowthPct] = useState<number>(
-    Math.round(snapshot.settings.growth_weight * 100)
-  );
-  const [valuePct, setValuePct] = useState<number>(
-    Math.round(snapshot.settings.value_weight * 100)
-  );
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
 
   const [plan, setPlan] = useState<RebalancePlan | null>(null);
   const [theses, setTheses] = useState<Record<string, StockThesis>>({});
-  const [openThesisTicker, setOpenThesisTicker] = useState<string | null>(null);
-  const [savedPlans, setSavedPlans] = useState<
-    { plan_id: string; created_at: string; status: string; plan: RebalancePlan }[]
-  >([]);
+  const [openThesisKey, setOpenThesisKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
-  const loadHistory = async () => {
-    try {
-      const res = await api.listPlans();
-      setSavedPlans(res.plans || []);
-    } catch {
-      // ignore
-    }
-  };
-
-  useEffect(() => {
-    loadHistory();
-  }, []);
 
   const loadThesesForPlan = async (p: RebalancePlan) => {
     const tickers = Array.from(new Set(p.tickets.map((t) => t.ticker)));
@@ -86,7 +69,6 @@ export default function RebalanceTab({ snapshot, onPlanExecuted }: Props) {
     setError(null);
     setSuccessMsg(null);
     try {
-      const qualityPct = Math.max(0, 100 - growthPct - valuePct);
       const res = await api.generateRebalancePlan({
         mode,
         new_deposit_thb: Math.max(0, newDepositThb),
@@ -94,30 +76,22 @@ export default function RebalanceTab({ snapshot, onPlanExecuted }: Props) {
         free_trades_available: Math.max(0, freeTrades),
         allow_rotation_adds: selectedRotations.length > 0,
         rotation_tickers: selectedRotations,
-        ...(customTilt
-          ? {
-              override_growth_weight: growthPct / 100,
-              override_value_weight: valuePct / 100,
-              override_quality_weight: qualityPct / 100,
-            }
-          : {}),
       });
       setPlan(res);
-      loadHistory();
       loadThesesForPlan(res);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "สร้างแผนปรับพอร์ตไม่สำเร็จ");
+      setError(e instanceof Error ? e.message : "คำนวณไม่สำเร็จ");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!plan && snapshot.holdings.length > 0) {
+    if (snapshot.holdings.length > 0) {
       handleGenerate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [snapshot.settings.preset]);
 
   const handleExecute = async () => {
     if (!plan || plan.status === "EXECUTED") return;
@@ -126,13 +100,10 @@ export default function RebalanceTab({ snapshot, onPlanExecuted }: Props) {
     try {
       const res = await api.executePlan(plan.plan_id, true);
       setPlan({ ...plan, status: "EXECUTED" });
-      setSuccessMsg(
-        `บันทึกคำสั่ง ${res.transactions_recorded} รายการลงพอร์ตและอัปเดตยอดเงินสดเรียบร้อยแล้ว`
-      );
-      loadHistory();
+      setSuccessMsg(`บันทึก ${res.transactions_recorded} คำสั่งแล้ว`);
       onPlanExecuted();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "บันทึกแผนไม่สำเร็จ");
+      setError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
     } finally {
       setExecuting(false);
     }
@@ -151,424 +122,283 @@ export default function RebalanceTab({ snapshot, onPlanExecuted }: Props) {
   };
 
   return (
-    <div className="space-y-7">
-      {/* Controls */}
-      <section className="rounded-lg border border-[#232327] bg-[#111113] p-5 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1D1D21] pb-4">
-          <div>
-            <h2 className="text-base font-semibold text-[#F4F4F5]">
-              คำนวณคำสั่งปรับพอร์ตสำหรับแอป Dime!
-            </h2>
-            <p className="text-xs text-[#71717A] mt-0.5">
-              คำนวณยอดซื้อขายเป็นบาท (ขั้นต่ำ ฿50) จัดสรร Free Trade อัตโนมัติ พร้อม Investment Thesis ประกอบทุกคำสั่ง
-            </p>
-          </div>
-          <button
-            onClick={handleGenerate}
-            disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white disabled:opacity-50 transition"
-          >
-            {loading && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
-            คำนวณแผนใหม่
-          </button>
-        </div>
+    <div className="space-y-4">
+      <ApproachBar
+        activePreset={snapshot.settings.preset}
+        busy={switchingApproach || loading}
+        onSelect={onSelectApproach}
+      />
 
-        {/* Mode Selector */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {MODES.map((m) => {
-            const active = mode === m.id;
-            return (
+      <section className="card-sheet p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex rounded-full bg-white/[0.04] p-0.5 text-[13px]">
+            {MODES.map((m) => (
               <button
                 key={m.id}
                 onClick={() => setMode(m.id)}
-                className={`text-left rounded-md border p-3.5 transition ${
-                  active
-                    ? "border-[#52525B] bg-[#18181B]"
-                    : "border-[#232327] bg-[#111113] hover:border-[#323238]"
+                className={`rounded-full px-3.5 py-1 font-medium transition ${
+                  mode === m.id ? "bg-[#282A28] text-[#F3F2EE]" : "text-[#8E8C85]"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#F4F4F5]">{m.title}</span>
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      active ? "bg-[#10B981]" : "bg-[#27272A]"
-                    }`}
-                  />
-                </div>
-                <p className="mt-1 text-[11px] text-[#A1A1AA] leading-relaxed">{m.subtitle}</p>
+                {m.title}
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          {snapshot.rotation_candidates.length > 0 && (
+            <button
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-label="เพิ่มหุ้นแนะนำ"
+              className={`h-9 w-9 inline-flex items-center justify-center rounded-full border transition ${
+                showAdvanced
+                  ? "border-[#F3F2EE]/30 bg-[#282A28] text-[#F3F2EE]"
+                  : "border-white/[0.08] bg-transparent text-[#8E8C85]"
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
-        {/* Inputs Row */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1 text-xs">
-          <div>
-            <label className="block text-[11px] font-medium text-[#A1A1AA] mb-1.5">
-              เงินฝากใหม่รอบนี้ (บาท)
-            </label>
+        {/* Deposit Input */}
+        <div className="space-y-2.5">
+          <div className="relative">
+            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[18px] font-bold text-[#8E8C85]">
+              ฿
+            </span>
             <input
-              type="number"
-              min={0}
-              step={500}
-              value={newDepositThb}
-              onChange={(e) => setNewDepositThb(Number(e.target.value) || 0)}
-              className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-sm font-medium text-[#F4F4F5] num focus:border-[#52525B] focus:outline-none"
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
+              value={depositInput}
+              onChange={(e) => setDepositInput(e.target.value.replace(/[^\d.]/g, ""))}
+              className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] pl-9 pr-4 py-3 text-[20px] font-bold text-[#F3F2EE] num focus:border-white/20 focus:outline-none"
             />
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {[0, 5000, 15000, 30000, 50000].map((amt) => (
+          </div>
+
+          <div className="grid grid-cols-4 gap-2">
+            {[0, 5000, 15000, 30000].map((amt) => (
+              <button
+                key={amt}
+                onClick={() => setDepositInput(String(amt))}
+                className={`rounded-xl py-2 text-[13px] font-medium num border transition ${
+                  newDepositThb === amt
+                    ? "border-[#F3F2EE] bg-[#F3F2EE] text-[#0D0E0D]"
+                    : "border-white/[0.08] bg-[#1C1E1C] text-[#C5C2BA]"
+                }`}
+              >
+                {amt === 0 ? "฿0" : `+${amt / 1000}k`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Existing Cash + Free Trades */}
+        <div className="flex items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-[13px] text-[#C5C2BA] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={useExistingCash}
+              onChange={(e) => setUseExistingCash(e.target.checked)}
+              className="h-4 w-4 accent-[#4CC38A]"
+            />
+            <span className="num">เงินสด {fmtTHB(snapshot.total_cash_thb)}</span>
+          </label>
+
+          <div className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-1.5">
+            <span className="text-[12px] text-[#8E8C85]">ฟรี</span>
+            <button
+              type="button"
+              onClick={() => setFreeTrades((v) => Math.max(0, v - 1))}
+              aria-label="ลดจำนวนเทรดฟรี"
+              className="rounded-lg p-1 text-[#8E8C85] hover:text-[#F3F2EE]"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <span className="text-[14px] font-bold text-[#F3F2EE] num w-4 text-center">
+              {freeTrades}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFreeTrades((v) => Math.min(10, v + 1))}
+              aria-label="เพิ่มจำนวนเทรดฟรี"
+              className="rounded-lg p-1 text-[#8E8C85] hover:text-[#F3F2EE]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {showAdvanced && snapshot.rotation_candidates.length > 0 && (
+          <div className="pt-3 border-t border-white/[0.06] flex flex-wrap gap-2">
+            {snapshot.rotation_candidates.map((rc) => {
+              const active = selectedRotations.includes(rc.buy_ticker);
+              return (
                 <button
-                  key={amt}
-                  onClick={() => setNewDepositThb(amt)}
-                  className={`rounded px-2 py-0.5 text-[11px] num border transition ${
-                    newDepositThb === amt
-                      ? "border-[#F4F4F5] bg-[#F4F4F5] text-[#0A0A0B]"
-                      : "border-[#232327] bg-[#161619] text-[#A1A1AA] hover:text-[#F4F4F5]"
+                  key={rc.buy_ticker}
+                  onClick={() => toggleRotation(rc.buy_ticker)}
+                  className={`rounded-full border px-3 py-1.5 text-[13px] font-medium transition ${
+                    active
+                      ? "border-[#F3F2EE] bg-[#F3F2EE] text-[#0D0E0D]"
+                      : "border-white/[0.08] bg-[#1C1E1C] text-[#C5C2BA]"
                   }`}
                 >
-                  {amt === 0 ? "฿0" : `+฿${(amt / 1000).toFixed(0)}k`}
+                  + {rc.buy_ticker}
                 </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-medium text-[#A1A1AA]">
-                สิทธิ์เทรดฟรี Dime! คงเหลือ
-              </label>
-              <span className="text-sm font-semibold text-[#F4F4F5] num">{freeTrades} ครั้ง</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={10}
-              value={freeTrades}
-              onChange={(e) => setFreeTrades(Number(e.target.value))}
-              className="w-full accent-[#10B981]"
-            />
-            <label className="flex items-center gap-2 text-xs text-[#A1A1AA] cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={useExistingCash}
-                onChange={(e) => setUseExistingCash(e.target.checked)}
-                className="accent-[#10B981]"
-              />
-              รวมเงินสดส่วนเกินในพอร์ต ({fmtTHB(snapshot.total_cash_thb)})
-            </label>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-medium text-[#A1A1AA]">
-                ทดลองปรับน้ำหนัก Value / Growth
-              </label>
-              <input
-                type="checkbox"
-                checked={customTilt}
-                onChange={(e) => setCustomTilt(e.target.checked)}
-                className="accent-[#10B981]"
-              />
-            </div>
-            <div className={customTilt ? "space-y-1.5" : "space-y-1.5 opacity-35 pointer-events-none"}>
-              <div className="flex justify-between text-[11px] text-[#A1A1AA] num">
-                <span>Growth {growthPct}%</span>
-                <span>Value {valuePct}%</span>
-                <span>Quality {Math.max(0, 100 - growthPct - valuePct)}%</span>
-              </div>
-              <input
-                type="range"
-                min={10}
-                max={80}
-                value={growthPct}
-                onChange={(e) => {
-                  const g = Number(e.target.value);
-                  setGrowthPct(g);
-                  if (g + valuePct > 95) setValuePct(95 - g);
-                }}
-                className="w-full accent-[#E4E4E7]"
-              />
-              <input
-                type="range"
-                min={10}
-                max={80}
-                value={valuePct}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setValuePct(v);
-                  if (growthPct + v > 95) setGrowthPct(95 - v);
-                }}
-                className="w-full accent-[#10B981]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Watchlist Rotation Adds */}
-        {snapshot.rotation_candidates.length > 0 && (
-          <div className="pt-3 border-t border-[#1D1D21]">
-            <div className="text-[11px] font-medium text-[#71717A] mb-2">
-              เพิ่มหุ้นเด่นจาก Watchlist เข้าแผนรอบนี้ (ไม่บังคับ)
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {snapshot.rotation_candidates.map((rc) => {
-                const active = selectedRotations.includes(rc.buy_ticker);
-                return (
-                  <button
-                    key={rc.buy_ticker}
-                    onClick={() => toggleRotation(rc.buy_ticker)}
-                    className={`rounded-md border px-2.5 py-1 text-xs transition ${
-                      active
-                        ? "border-[#F4F4F5] bg-[#F4F4F5] text-[#0A0A0B]"
-                        : "border-[#232327] bg-[#161619] text-[#E4E4E7] hover:border-[#3F3F46]"
-                    }`}
-                  >
-                    <span className="font-semibold">{rc.buy_ticker}</span>{" "}
-                    <span className={active ? "text-[#3F3F46]" : "text-[#10B981]"}>
-                      +{rc.score_advantage.toFixed(0)} pts
-                    </span>{" "}
-                    <span className={active ? "text-[#52525B]" : "text-[#71717A]"}>
-                      · MoS {rc.buy_margin_of_safety_pct >= 0 ? "+" : ""}
-                      {rc.buy_margin_of_safety_pct.toFixed(0)}%
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+              );
+            })}
           </div>
         )}
+
+        <button
+          onClick={handleGenerate}
+          disabled={loading}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#F3F2EE] py-3 text-[14px] font-semibold text-[#0D0E0D] hover:bg-white disabled:opacity-50 transition"
+        >
+          {loading && <RefreshCw className="h-4 w-4 animate-spin" />}
+          คำนวณคำสั่ง
+        </button>
       </section>
 
       {error && (
-        <div className="rounded-md border border-[#3F1D21] bg-[#190F11] px-4 py-3 text-xs text-[#EF4444]">
+        <div className="rounded-2xl border border-[#E87166]/25 bg-[#E87166]/10 px-4 py-3 text-[13px] text-[#E87166]">
           {error}
         </div>
       )}
       {successMsg && (
-        <div className="rounded-md border border-[#143529] bg-[#0D1E18] px-4 py-3 text-xs text-[#10B981]">
+        <div className="rounded-2xl border border-[#4CC38A]/25 bg-[#4CC38A]/10 px-4 py-3 text-[13px] text-[#4CC38A]">
           {successMsg}
         </div>
       )}
 
-      {/* Trade Blotter Output */}
       {plan && (
-        <section className="rounded-lg border border-[#232327] bg-[#111113] overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#1D1D21] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-2 text-xs">
-              <div>
-                <div className="text-[11px] text-[#71717A]">ยอดซื้อ / ยอดขาย</div>
-                <div className="mt-0.5 font-semibold num">
-                  <span className="text-[#10B981]">ซื้อ {fmtTHB(plan.total_buy_thb)}</span>
-                  {plan.total_sell_thb > 0 && (
-                    <span className="text-[#EF4444]"> · ขาย {fmtTHB(plan.total_sell_thb)}</span>
-                  )}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#71717A]">Portfolio Drift (L1)</div>
-                <div className="mt-0.5 font-semibold text-[#F4F4F5] num">
-                  {plan.drift_before_l1_pct.toFixed(1)}% →{" "}
-                  <span className="text-[#10B981]">{plan.drift_after_l1_pct.toFixed(1)}%</span>
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#71717A]">ค่าธรรมเนียมรวมประมาณการ</div>
-                <div className="mt-0.5 font-semibold text-[#F4F4F5] num">
-                  {fmtTHB(plan.total_fees_thb, 2)}{" "}
-                  <span className="font-normal text-[#71717A]">
-                    (ประหยัด {fmtTHB(plan.total_fee_saved_by_free_trades_thb, 2)})
-                  </span>
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#71717A]">เงินสดหลังปรับพอร์ต</div>
-                <div className="mt-0.5 font-semibold text-[#F4F4F5] num">
-                  {fmtTHB(plan.post_trade_cash_thb)} ({plan.post_trade_cash_pct.toFixed(1)}%)
-                </div>
+        <section className="card-sheet overflow-hidden">
+          <div className="px-4 py-4 border-b border-white/[0.06] grid grid-cols-3 divide-x divide-white/[0.06] text-center num">
+            <div className="px-2">
+              <div className="text-[12px] text-[#8E8C85]">ซื้อ / ขาย</div>
+              <div className="mt-1 text-[14px] font-bold">
+                <span className="text-[#4CC38A]">{fmtTHB(plan.total_buy_thb)}</span>
+                {plan.total_sell_thb > 0 && (
+                  <span className="text-[#E87166]"> / {fmtTHB(plan.total_sell_thb)}</span>
+                )}
               </div>
             </div>
-
-            {plan.tickets.length > 0 && (
-              <button
-                onClick={handleExecute}
-                disabled={executing || plan.status === "EXECUTED"}
-                className={`rounded-md px-4 py-2 text-xs font-medium transition shrink-0 ${
-                  plan.status === "EXECUTED"
-                    ? "border border-[#143529] bg-[#0D1E18] text-[#10B981] cursor-default"
-                    : "bg-[#10B981] text-[#052016] hover:bg-[#34D399]"
-                }`}
-              >
-                {plan.status === "EXECUTED"
-                  ? "บันทึกการเทรดแล้ว"
-                  : executing
-                  ? "กำลังบันทึก..."
-                  : "ทำรายการใน Dime! แล้ว → อัปเดตพอร์ต"}
-              </button>
-            )}
+            <div className="px-2">
+              <div className="text-[12px] text-[#8E8C85]">Drift</div>
+              <div className="mt-1 text-[14px] font-bold text-[#F3F2EE]">
+                {plan.drift_before_l1_pct.toFixed(0)}%→
+                <span className="text-[#4CC38A]">{plan.drift_after_l1_pct.toFixed(0)}%</span>
+              </div>
+            </div>
+            <div className="px-2">
+              <div className="text-[12px] text-[#8E8C85]">ค่าคอมฯ</div>
+              <div className="mt-1 text-[14px] font-bold text-[#F3F2EE]">
+                {fmtTHB(plan.total_fees_thb, 0)}
+              </div>
+            </div>
           </div>
 
-          <div className="px-5 py-3 bg-[#0D0D0F] border-b border-[#1D1D21] text-xs text-[#A1A1AA] space-y-1.5">
-            {plan.summary_notes.map((n, i) => {
-              const isGuardrail = n.startsWith("Value Guardrail:");
-              return (
-                <div key={i} className={isGuardrail ? "text-[#F59E0B]" : ""}>
-                  • {n}
-                </div>
-              );
-            })}
-          </div>
-
-          {plan.tickets.length > 0 && (
-            <div className="divide-y divide-[#1C1C20]">
-              {plan.tickets.map((tk) => {
-                const isBuy = tk.action === "BUY";
-                const th = theses[tk.ticker] || null;
-                const thesisOpen = openThesisTicker === `${tk.step}-${tk.ticker}`;
-                return (
-                  <div key={`${tk.step}-${tk.ticker}`} className="px-5 py-4 space-y-3">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="flex items-start gap-3.5 min-w-0">
-                        <span className="mono-num text-xs text-[#71717A] pt-0.5 w-5 shrink-0">
-                          {String(tk.step).padStart(2, "0")}
-                        </span>
+          {plan.tickets.length === 0 ? (
+            <div className="px-5 py-10 text-center text-[14px] text-[#8E8C85]">
+              พอร์ตสมดุลแล้ว
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-white/[0.06]">
+                {plan.tickets.map((tk) => {
+                  const isBuy = tk.action === "BUY";
+                  const th = theses[tk.ticker] || null;
+                  const tKey = `${tk.step}-${tk.ticker}`;
+                  const thesisOpen = openThesisKey === tKey;
+                  return (
+                    <div key={tKey} className="px-4 sm:px-5 py-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`text-xs font-semibold uppercase tracking-wide ${
-                                isBuy ? "text-[#10B981]" : "text-[#EF4444]"
-                              }`}
-                            >
-                              {tk.action}
-                            </span>
-                            <span className="text-sm font-semibold text-[#F4F4F5]">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[18px] font-bold tracking-[-0.01em] text-[#F3F2EE]">
                               {tk.ticker}
                             </span>
-                            <span className="text-xs text-[#71717A]">{tk.name}</span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                                isBuy
+                                  ? "bg-[#4CC38A]/15 text-[#4CC38A]"
+                                  : "bg-[#E87166]/15 text-[#E87166]"
+                              }`}
+                            >
+                              {isBuy ? "ซื้อ" : "ขาย"}
+                            </span>
                             {tk.used_free_trade && (
-                              <span className="rounded border border-[#232327] bg-[#18181B] px-1.5 py-0.5 text-[10px] font-medium text-[#10B981]">
-                                Free Trade (-{fmtTHB(tk.fee_saved_thb, 2)})
-                              </span>
+                              <span className="text-[12px] font-medium text-[#4CC38A]">ฟรี</span>
                             )}
                           </div>
-                          <p className="mt-1 text-xs text-[#A1A1AA]">{tk.reason}</p>
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <div className="inline-flex items-center gap-2 rounded border border-[#232327] bg-[#0A0A0B] px-2.5 py-1 text-[11px] mono-num text-[#E4E4E7]">
-                              <span>{tk.dime_instruction}</span>
-                              <button
-                                onClick={() => copyInstruction(tk.step, tk.dime_instruction)}
-                                className="inline-flex items-center text-[#71717A] hover:text-white ml-1"
-                              >
-                                {copiedIdx === tk.step ? (
-                                  <Check className="h-3 w-3 text-[#10B981]" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                              </button>
-                            </div>
-
-                            <button
-                              onClick={() =>
-                                setOpenThesisTicker(
-                                  thesisOpen ? null : `${tk.step}-${tk.ticker}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 rounded border border-[#232327] bg-[#161619] px-2.5 py-1 text-[11px] text-[#A1A1AA] hover:border-[#3F3F46] hover:text-white transition"
-                            >
-                              Thesis &amp; ลิงก์อ่านข่าว
-                              {thesisOpen ? (
-                                <ChevronUp className="h-3 w-3" />
-                              ) : (
-                                <ChevronDown className="h-3 w-3" />
-                              )}
-                            </button>
+                          <div className="text-[13px] text-[#8E8C85] num mt-1">
+                            {tk.current_weight_pct.toFixed(0)}% →{" "}
+                            <span className="text-[#F3F2EE]">
+                              {tk.post_trade_weight_pct.toFixed(0)}%
+                            </span>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="grid grid-cols-3 lg:text-right gap-6 shrink-0 text-xs num pl-8 lg:pl-0">
-                        <div>
-                          <div className="text-[11px] text-[#71717A]">ยอดทำรายการ</div>
-                          <div className="font-semibold text-[#F4F4F5] text-sm">
+                        <div className="text-right shrink-0 num">
+                          <div className="text-[17px] font-bold text-[#F3F2EE]">
                             {fmtTHB(tk.amount_thb, 0)}
                           </div>
-                          <div className="text-[11px] text-[#71717A]">
-                            {fmtUSD(tk.amount_usd)} · {tk.estimated_shares.toFixed(4)} sh
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-[#71717A]">สัดส่วนหลังทำ</div>
-                          <div className="font-medium text-[#E4E4E7]">
-                            {tk.current_weight_pct.toFixed(1)}% → {tk.post_trade_weight_pct.toFixed(1)}%
-                          </div>
-                          <div className="text-[11px] text-[#71717A]">
-                            เป้า {tk.target_weight_pct.toFixed(1)}%
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-[#71717A]">ค่าธรรมเนียม</div>
-                          <div className="font-medium text-[#E4E4E7]">
-                            {fmtTHB(tk.total_cost_thb, 2)}
-                          </div>
-                          <div className="text-[11px] text-[#71717A]">
-                            Comm {fmtTHB(tk.commission_thb, 2)}
+                          <div className="text-[13px] text-[#8E8C85]">
+                            {fmtUSD(tk.amount_usd, 0)} · {tk.estimated_shares.toFixed(3)}
                           </div>
                         </div>
                       </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => copyInstruction(tk.step, tk.dime_instruction)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#1C1E1C] px-3 py-1.5 text-[12px] font-medium text-[#F3F2EE]"
+                        >
+                          {copiedIdx === tk.step ? (
+                            <Check className="h-3.5 w-3.5 text-[#4CC38A]" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5 text-[#8E8C85]" />
+                          )}
+                          {copiedIdx === tk.step ? "คัดลอกแล้ว" : "คัดลอก"}
+                        </button>
+                        <button
+                          onClick={() => setOpenThesisKey(thesisOpen ? null : tKey)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#1C1E1C] px-3 py-1.5 text-[12px] font-medium text-[#C5C2BA]"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-[#8E8C85]" />
+                          Thesis
+                        </button>
+                      </div>
+
+                      {thesisOpen && (
+                        <div className="rounded-xl border border-white/[0.06] bg-[#101110] p-3.5">
+                          <ThesisPanel ticker={tk.ticker} initialThesis={th} compact />
+                        </div>
+                      )}
                     </div>
-
-                    {/* Inline Investment Thesis & Research Outbound Links */}
-                    {thesisOpen && (
-                      <div className="ml-0 lg:ml-8 rounded-md border border-[#232327] bg-[#0D0D0F] p-4">
-                        <ThesisPanel ticker={tk.ticker} initialThesis={th} />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* History */}
-      {savedPlans.length > 0 && (
-        <section className="rounded-lg border border-[#232327] bg-[#111113] overflow-hidden">
-          <div className="px-5 py-3 border-b border-[#1D1D21] text-xs font-medium text-[#F4F4F5]">
-            ประวัติแผนปรับพอร์ตล่าสุด
-          </div>
-          <div className="divide-y divide-[#1C1C20]">
-            {savedPlans.slice(0, 6).map((item) => (
-              <div
-                key={item.plan_id}
-                onClick={() => {
-                  setPlan(item.plan);
-                  loadThesesForPlan(item.plan);
-                }}
-                className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-[#17171A] cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="mono-num font-medium text-[#F4F4F5]">{item.plan_id}</span>
-                  <span className="text-[#71717A]">
-                    {new Date(item.created_at).toLocaleString()}
-                  </span>
-                  <span className="text-[#A1A1AA]">{item.plan.mode}</span>
-                </div>
-                <div className="flex items-center gap-4 num">
-                  <span className="text-[#A1A1AA]">{item.plan.tickets.length} คำสั่ง</span>
-                  <span className="font-medium text-[#F4F4F5]">
-                    ซื้อ {fmtTHB(item.plan.total_buy_thb)}
-                  </span>
-                  <span
-                    className={`text-[11px] font-medium ${
-                      item.status === "EXECUTED" ? "text-[#10B981]" : "text-[#71717A]"
-                    }`}
-                  >
-                    {item.status}
-                  </span>
-                </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+
+              <div className="p-4 border-t border-white/[0.06] bg-[#111211]">
+                <button
+                  onClick={handleExecute}
+                  disabled={executing || plan.status === "EXECUTED"}
+                  className={`w-full rounded-xl py-3 text-[14px] font-semibold transition ${
+                    plan.status === "EXECUTED"
+                      ? "border border-[#4CC38A]/30 bg-[#4CC38A]/10 text-[#4CC38A]"
+                      : "bg-[#4CC38A] text-[#0B1B12] hover:opacity-95"
+                  }`}
+                >
+                  {plan.status === "EXECUTED"
+                    ? "บันทึกแล้ว"
+                    : executing
+                    ? "กำลังบันทึก..."
+                    : "บันทึกการเทรดลงพอร์ต"}
+                </button>
+              </div>
+            </>
+          )}
         </section>
       )}
     </div>

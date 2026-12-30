@@ -28,6 +28,14 @@ frontend/out/
 frontend/*.tsbuildinfo
 npm-debug.log*
 
+# Android / Gradle build outputs & local APKs (upload APK via GitHub Releases)
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/capacitor-cordova-android-plugins/build/
+frontend/android/local.properties
+*.apk
+
 # OS / Editor
 .DS_Store
 Thumbs.db

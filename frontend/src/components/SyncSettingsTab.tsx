@@ -5,11 +5,15 @@ import { Check, Download, Link2, RefreshCw } from "lucide-react";
 import type {
   AlertRecord,
   PortfolioSnapshot,
-  SchedulerStatus,
   StrategySettings,
   TransactionRecord,
 } from "@/lib/types";
 import { api, connectionMethodLabel, fmtTHB, fmtUSD } from "@/lib/api";
+import {
+  INVESTMENT_APPROACHES,
+  applyApproachToSettings,
+  normalizeApproachId,
+} from "@/lib/approaches";
 
 interface Props {
   snapshot: PortfolioSnapshot;
@@ -24,8 +28,8 @@ export default function SyncSettingsTab({
   onOpenConnect,
   onDataChanged,
 }: Props) {
-  const [thbCash, setThbCash] = useState(snapshot.cash_thb);
-  const [usdFcd, setUsdFcd] = useState(snapshot.cash_usd_fcd);
+  const [thbCashInput, setThbCashInput] = useState(String(snapshot.cash_thb));
+  const [usdFcdInput, setUsdFcdInput] = useState(String(snapshot.cash_usd_fcd));
 
   const [txTicker, setTxTicker] = useState("NVDA");
   const [txAction, setTxAction] = useState<"BUY" | "SELL" | "DEPOSIT_THB">("BUY");
@@ -35,38 +39,33 @@ export default function SyncSettingsTab({
   const [txFree, setTxFree] = useState(false);
 
   const [settings, setSettings] = useState<StrategySettings>(snapshot.settings);
-  const [presets, setPresets] = useState<Record<string, Record<string, number>>>({});
   const [txHistory, setTxHistory] = useState<TransactionRecord[]>([]);
-  const [sched, setSched] = useState<SchedulerStatus | null>(null);
   const [scanning, setScanning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadAux = async () => {
     try {
-      const [sRes, tRes, scRes] = await Promise.all([
-        api.getSettings(),
-        api.getTransactions(100),
-        api.getSchedulerStatus(),
-      ]);
+      const [sRes, tRes] = await Promise.all([api.getSettings(), api.getTransactions(60)]);
       setSettings(sRes.settings);
-      setPresets(sRes.presets);
       setTxHistory(tRes.transactions || []);
-      setSched(scRes);
     } catch {
       // ignore
     }
   };
 
   useEffect(() => {
-    setThbCash(snapshot.cash_thb);
-    setUsdFcd(snapshot.cash_usd_fcd);
+    setThbCashInput(String(snapshot.cash_thb));
+    setUsdFcdInput(String(snapshot.cash_usd_fcd));
     loadAux();
   }, [snapshot.cash_thb, snapshot.cash_usd_fcd]);
 
   const handleSaveCash = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.updateCash(thbCash, usdFcd);
-    setNotice("อัปเดตยอดเงินสด THB และ USD FCD เรียบร้อยแล้ว");
+    await api.updateCash(
+      Number.parseFloat(thbCashInput) || 0,
+      Number.parseFloat(usdFcdInput) || 0
+    );
+    setNotice("บันทึกเงินสดแล้ว");
     onDataChanged();
   };
 
@@ -80,7 +79,7 @@ export default function SyncSettingsTab({
         amount_thb: Number(txThb) || 0,
         amount_usd: Number(((Number(txThb) || 0) / fx).toFixed(2)),
         fx_rate: fx,
-        notes: "Manual THB wallet deposit",
+        notes: "Deposit",
       });
     } else {
       const sh = Number(txShares) || 0;
@@ -94,45 +93,31 @@ export default function SyncSettingsTab({
         amount_thb: Number((sh * px * fx).toFixed(2)),
         fx_rate: fx,
         used_free_trade: txFree,
-        notes: "Manual Dime! trade entry",
+        notes: "Manual",
       });
     }
-    setNotice(`บันทึกรายการ ${txAction} เรียบร้อยแล้ว`);
+    setNotice(`บันทึก ${txAction} แล้ว`);
     await loadAux();
     onDataChanged();
   };
 
-  const applyPreset = (name: string) => {
-    const p = presets[name];
-    if (!p) return;
-    setSettings({
-      ...settings,
-      preset: name,
-      growth_weight: p.growth_weight,
-      value_weight: p.value_weight,
-      quality_weight: p.quality_weight,
-      drift_threshold_pct: p.drift_threshold_pct,
-      max_position_weight_pct: p.max_position_weight_pct,
-      min_position_weight_pct: p.min_position_weight_pct,
-      max_sector_weight_pct: p.max_sector_weight_pct,
-      target_cash_pct: p.target_cash_pct,
-    });
+  const applyPreset = (approachId: string) => {
+    setSettings((prev) => applyApproachToSettings(prev, approachId));
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await api.updateSettings(settings);
     setSettings(res.settings);
-    setNotice("บันทึกกฎการปรับพอร์ตและการตั้งค่า Dime! แล้ว");
+    setNotice("บันทึกแล้ว");
     onDataChanged();
-    loadAux();
   };
 
   const handleRunScan = async () => {
     setScanning(true);
     try {
       const res = await api.runScanNow(false);
-      setNotice(`สแกนพอร์ตเสร็จสิ้น: ${res.summary}`);
+      setNotice(res.summary);
       await loadAux();
       onDataChanged();
     } finally {
@@ -142,524 +127,366 @@ export default function SyncSettingsTab({
 
   const handleReset = async (action: "clear" | "sample") => {
     await api.resetPortfolio(action, action === "clear");
-    setNotice(
-      action === "clear"
-        ? "ล้างข้อมูลพอร์ตแล้ว พร้อมสำหรับนำเข้าพอร์ต Dime! ใหม่"
-        : "โหลดพอร์ตตัวอย่าง US Growth กลับมาแล้ว"
-    );
+    setNotice(action === "clear" ? "ล้างพอร์ตแล้ว" : "โหลดพอร์ตตัวอย่างแล้ว");
     await loadAux();
     onDataChanged();
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 text-[14px]">
       {notice && (
-        <div className="rounded-md border border-[#143529] bg-[#0D1E18] px-4 py-2.5 text-xs text-[#10B981] flex items-center justify-between">
+        <div className="rounded-2xl border border-[#4CC38A]/25 bg-[#4CC38A]/10 px-4 py-3 text-[#4CC38A] flex items-center justify-between gap-2">
           <span>{notice}</span>
-          <button onClick={() => setNotice(null)} className="underline">
+          <button onClick={() => setNotice(null)} className="text-[12px] underline shrink-0">
             ปิด
           </button>
         </div>
       )}
 
-      {/* Connection Status */}
-      <section className="rounded-lg border border-[#232327] bg-[#111113] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
+      {/* Connection */}
+      <section className="card-sheet p-4 space-y-3.5">
+        <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span
               className={`h-2 w-2 rounded-full ${
-                snapshot.connection.is_sample ? "bg-[#F59E0B]" : "bg-[#10B981]"
+                snapshot.connection.is_sample ? "bg-[#D9A74A]" : "bg-[#4CC38A]"
               }`}
             />
-            <h2 className="text-sm font-medium text-[#F4F4F5]">
-              สถานะพอร์ต Dime! US:{" "}
+            <span className="font-semibold text-[#F3F2EE]">
               {snapshot.connection.is_sample
-                ? "Demo Mode"
-                : `เชื่อมต่อแล้ว (${connectionMethodLabel(snapshot.connection.connection_method)})`}
-            </h2>
+                ? "ตัวอย่าง"
+                : connectionMethodLabel(snapshot.connection.connection_method)}
+            </span>
           </div>
-          <p className="text-xs text-[#71717A] mt-1">
-            {snapshot.connection.last_synced_at
-              ? `ซิงก์ล่าสุดเมื่อ ${new Date(snapshot.connection.last_synced_at).toLocaleString()}`
-              : "เชื่อมต่อผ่าน Gmail IMAP, แปะข้อความ Live Text, PDF/EML/CSV หรือกรอกพอร์ตจริง"}
-            {snapshot.connection.imap_auto_sync &&
-              ` · Gmail Auto-Sync เปิดอยู่ (${snapshot.connection.imap_email})`}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            onClick={onOpenConnect}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            ซิงก์ / แก้ไขพอร์ต Dime!
-          </button>
-          <a
-            href="/api/import/csv-template"
-            download
-            className="inline-flex items-center gap-1 rounded-md border border-[#2E2E34] bg-[#161619] px-3 py-2 text-xs text-[#A1A1AA] hover:text-white"
-          >
-            <Download className="h-3.5 w-3.5" /> CSV Template
-          </a>
           <button
             onClick={() => handleReset(snapshot.connection.is_sample ? "clear" : "sample")}
-            className="rounded-md border border-[#232327] px-3 py-2 text-xs text-[#71717A] hover:text-[#E4E4E7]"
+            className="text-[13px] text-[#8E8C85] hover:text-[#F3F2EE]"
           >
-            {snapshot.connection.is_sample ? "ล้างพอร์ตตัวอย่าง" : "กลับไปดูพอร์ตตัวอย่าง"}
+            {snapshot.connection.is_sample ? "ล้างพอร์ต" : "ตัวอย่าง"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            onClick={onOpenConnect}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F3F2EE] py-3 font-semibold text-[#0D0E0D]"
+          >
+            <Link2 className="h-4 w-4" /> เชื่อม Dime!
+          </button>
+          <button
+            type="button"
+            onClick={() => api.downloadCsv("template")}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-[#1C1E1C] py-3 font-medium text-[#F3F2EE]"
+          >
+            <Download className="h-4 w-4" /> CSV
           </button>
         </div>
       </section>
 
       {/* Cash + Quick Trade */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form
-          onSubmit={handleSaveCash}
-          className="rounded-lg border border-[#232327] bg-[#111113] p-5 space-y-4 text-xs"
-        >
-          <h3 className="text-sm font-medium text-[#F4F4F5]">ยอดเงินสดในแอป Dime!</h3>
-          <div className="grid grid-cols-2 gap-3">
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <form onSubmit={handleSaveCash} className="card-sheet p-4 space-y-3.5">
+          <div className="font-semibold text-[#F3F2EE]">เงินสด</div>
+          <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Dime! Save / THB Wallet</label>
+              <label className="text-[12px] text-[#8E8C85] block mb-1">THB (฿)</label>
               <input
-                type="number"
-                step={100}
-                value={thbCash}
-                onChange={(e) => setThbCash(Number(e.target.value) || 0)}
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5] num"
+                type="text"
+                inputMode="decimal"
+                value={thbCashInput}
+                onChange={(e) => setThbCashInput(e.target.value.replace(/[^\d.]/g, ""))}
+                className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold num"
               />
             </div>
             <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">USD FCD Balance ($)</label>
+              <label className="text-[12px] text-[#8E8C85] block mb-1">USD FCD ($)</label>
               <input
-                type="number"
-                step={10}
-                value={usdFcd}
-                onChange={(e) => setUsdFcd(Number(e.target.value) || 0)}
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5] num"
+                type="text"
+                inputMode="decimal"
+                value={usdFcdInput}
+                onChange={(e) => setUsdFcdInput(e.target.value.replace(/[^\d.]/g, ""))}
+                className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold num"
               />
             </div>
           </div>
           <button
             type="submit"
-            className="rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white"
+            className="w-full rounded-xl bg-[#F3F2EE] py-2.5 font-semibold text-[#0D0E0D]"
           >
-            บันทึกยอดเงินสด
+            บันทึก
           </button>
         </form>
 
-        <form
-          onSubmit={handleManualTx}
-          className="rounded-lg border border-[#232327] bg-[#111113] p-5 space-y-4 text-xs"
-        >
-          <h3 className="text-sm font-medium text-[#F4F4F5]">บันทึกรายการซื้อขาย / เติมเงินด่วน</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <form onSubmit={handleManualTx} className="card-sheet p-4 space-y-3.5">
+          <div className="font-semibold text-[#F3F2EE]">จดรายการ</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <select
               value={txAction}
               onChange={(e) => setTxAction(e.target.value as "BUY" | "SELL" | "DEPOSIT_THB")}
-              className="rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-2 text-[#F4F4F5]"
+              className="rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-medium"
             >
-              <option value="BUY">BUY</option>
-              <option value="SELL">SELL</option>
-              <option value="DEPOSIT_THB">DEPOSIT THB</option>
+              <option value="BUY">ซื้อ</option>
+              <option value="SELL">ขาย</option>
+              <option value="DEPOSIT_THB">ฝากบาท</option>
             </select>
             {txAction === "DEPOSIT_THB" ? (
               <input
                 type="number"
-                placeholder="จำนวนบาท"
+                placeholder="บาท"
                 value={txThb}
                 onChange={(e) => setTxThb(e.target.value)}
-                className="col-span-3 rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5] num"
+                className="col-span-1 sm:col-span-3 rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold num"
               />
             ) : (
               <>
                 <input
                   type="text"
-                  placeholder="Ticker"
+                  placeholder="หุ้น"
                   value={txTicker}
                   onChange={(e) => setTxTicker(e.target.value.toUpperCase())}
-                  className="rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-2 text-[#F4F4F5] uppercase"
+                  className="rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold uppercase"
                 />
                 <input
                   type="number"
                   step="0.0001"
-                  placeholder="Shares"
+                  placeholder="จำนวน"
                   value={txShares}
                   onChange={(e) => setTxShares(e.target.value)}
-                  className="rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-2 text-[#F4F4F5] num"
+                  className="rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] num"
                 />
                 <input
                   type="number"
                   step="0.01"
-                  placeholder="Price USD"
+                  placeholder="ราคา $"
                   value={txPrice}
                   onChange={(e) => setTxPrice(e.target.value)}
-                  className="rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-2 text-[#F4F4F5] num"
+                  className="rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] num"
                 />
               </>
             )}
           </div>
           <div className="flex items-center justify-between">
             {txAction !== "DEPOSIT_THB" ? (
-              <label className="flex items-center gap-1.5 text-[#A1A1AA]">
+              <label className="flex items-center gap-2 text-[13px] text-[#C5C2BA]">
                 <input
                   type="checkbox"
                   checked={txFree}
                   onChange={(e) => setTxFree(e.target.checked)}
-                  className="accent-[#10B981]"
+                  className="h-4 w-4 accent-[#4CC38A]"
                 />
-                ใช้สิทธิ์ Free Trade ของ Dime!
+                Free Trade
               </label>
             ) : (
               <span />
             )}
             <button
               type="submit"
-              className="rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white"
+              className="rounded-xl bg-[#F3F2EE] px-5 py-2.5 font-semibold text-[#0D0E0D]"
             >
-              บันทึกรายการ
+              บันทึก
             </button>
           </div>
         </form>
       </section>
 
-      {/* Rules + Alerts */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form
-          onSubmit={handleSaveSettings}
-          className="rounded-lg border border-[#232327] bg-[#111113] p-5 space-y-4 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium text-[#F4F4F5]">กฎ Value + Growth และแพ็กเกจ Dime!</h3>
-            <div className="flex gap-1">
-              {["balanced_garp", "quality_growth", "deep_value_growth"].map((p) => (
-                <button
-                  type="button"
-                  key={p}
-                  onClick={() => applyPreset(p)}
-                  className={`rounded px-2 py-1 text-[10px] font-medium border ${
-                    settings.preset === p
-                      ? "border-[#F4F4F5] bg-[#F4F4F5] text-[#0A0A0B]"
-                      : "border-[#232327] text-[#A1A1AA] hover:text-white"
-                  }`}
-                >
-                  {p.replaceAll("_", " ")}
-                </button>
-              ))}
-            </div>
+      {/* Strategy */}
+      <form onSubmit={handleSaveSettings} className="card-sheet p-4 space-y-4">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-[#F3F2EE]">แนวทาง</span>
+            <span className="text-[12px] mono-num text-[#8E8C85]">
+              G{Math.round(settings.growth_weight * 100)} · V{Math.round(settings.value_weight * 100)} · Q
+              {Math.round(settings.quality_weight * 100)}
+            </span>
           </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">
-                Growth ({Math.round(settings.growth_weight * 100)}%)
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0"
-                max="1"
-                value={settings.growth_weight}
-                onChange={(e) =>
-                  setSettings({ ...settings, growth_weight: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">
-                Value ({Math.round(settings.value_weight * 100)}%)
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0"
-                max="1"
-                value={settings.value_weight}
-                onChange={(e) =>
-                  setSettings({ ...settings, value_weight: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">
-                Quality ({Math.round(settings.quality_weight * 100)}%)
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0"
-                max="1"
-                value={settings.quality_weight}
-                onChange={(e) =>
-                  setSettings({ ...settings, quality_weight: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Drift Band %</label>
-              <input
-                type="number"
-                step="0.5"
-                value={settings.drift_threshold_pct}
-                onChange={(e) =>
-                  setSettings({ ...settings, drift_threshold_pct: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Max Stock %</label>
-              <input
-                type="number"
-                step="1"
-                value={settings.max_position_weight_pct}
-                onChange={(e) =>
-                  setSettings({ ...settings, max_position_weight_pct: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Max Sector %</label>
-              <input
-                type="number"
-                step="5"
-                value={settings.max_sector_weight_pct}
-                onChange={(e) =>
-                  setSettings({ ...settings, max_sector_weight_pct: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Target Cash %</label>
-              <input
-                type="number"
-                step="1"
-                value={settings.target_cash_pct}
-                onChange={(e) =>
-                  setSettings({ ...settings, target_cash_pct: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Dime! Tier</label>
-              <select
-                value={settings.dime_tier}
-                onChange={(e) => {
-                  const tier = e.target.value as "standard" | "dime_fan";
-                  const freeMo = tier === "dime_fan" ? 5 : 1;
-                  setSettings({
-                    ...settings,
-                    dime_tier: tier,
-                    free_trades_per_month: freeMo,
-                    free_trades_remaining: freeMo,
-                  });
-                }}
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2 py-1.5 text-[#F4F4F5]"
+          <div className="flex flex-wrap gap-1.5">
+            {INVESTMENT_APPROACHES.map((a) => (
+              <button
+                type="button"
+                key={a.id}
+                onClick={() => applyPreset(a.id)}
+                className={`rounded-full px-3.5 py-1.5 text-[13px] font-medium border transition ${
+                  normalizeApproachId(settings.preset) === a.id
+                    ? "border-[#F3F2EE] bg-[#F3F2EE] text-[#0D0E0D]"
+                    : "border-white/[0.08] bg-[#1C1E1C] text-[#8E8C85]"
+                }`}
               >
-                <option value="standard">Standard (1/mo)</option>
-                <option value="dime_fan">Dime! Fan (5/mo)</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">Min Order (฿)</label>
-              <input
-                type="number"
-                min={50}
-                step={50}
-                value={settings.min_order_thb}
-                onChange={(e) =>
-                  setSettings({ ...settings, min_order_thb: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[#71717A] block mb-1">เวลาสแกน (น. ICT)</label>
-              <input
-                type="number"
-                min={0}
-                max={23}
-                value={settings.scan_hour_ict}
-                onChange={(e) =>
-                  setSettings({ ...settings, scan_hour_ict: Number(e.target.value) })
-                }
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-1.5 text-[#F4F4F5] num"
-              />
-            </div>
+                {a.label}
+              </button>
+            ))}
           </div>
+        </div>
 
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div>
-            <label className="text-[11px] text-[#71717A] block mb-1">
-              Webhook แจ้งเตือน (Discord / Slack / JSON — ไม่บังคับ)
-            </label>
+            <label className="text-[12px] text-[#8E8C85] block mb-1">Drift %</label>
             <input
-              type="url"
-              placeholder="https://discord.com/api/webhooks/..."
-              value={settings.webhook_url}
-              onChange={(e) => setSettings({ ...settings, webhook_url: e.target.value })}
-              className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-1.5 text-[#F4F4F5]"
+              type="number"
+              step="0.5"
+              value={settings.drift_threshold_pct}
+              onChange={(e) =>
+                setSettings({ ...settings, drift_threshold_pct: Number(e.target.value) })
+              }
+              className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold num"
             />
           </div>
-
-          <div className="flex items-center justify-between pt-1">
-            <label className="flex items-center gap-1.5 text-[#A1A1AA]">
-              <input
-                type="checkbox"
-                checked={settings.dynamic_cash_enabled}
-                onChange={(e) =>
-                  setSettings({ ...settings, dynamic_cash_enabled: e.target.checked })
-                }
-                className="accent-[#10B981]"
-              />
-              เพิ่มเงินสดสำรองอัตโนมัติเมื่อตลาดแพง
-            </label>
-            <button
-              type="submit"
-              className="rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white"
-            >
-              บันทึกการตั้งค่า
-            </button>
+          <div>
+            <label className="text-[12px] text-[#8E8C85] block mb-1">Max หุ้น %</label>
+            <input
+              type="number"
+              step="1"
+              value={settings.max_position_weight_pct}
+              onChange={(e) =>
+                setSettings({ ...settings, max_position_weight_pct: Number(e.target.value) })
+              }
+              className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold num"
+            />
           </div>
-        </form>
-
-        {/* Alerts & Scheduler */}
-        <div className="rounded-lg border border-[#232327] bg-[#111113] p-5 space-y-4 text-xs">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-medium text-[#F4F4F5]">การแจ้งเตือนและการสแกนอัตโนมัติ</h3>
-              <p className="text-[11px] text-[#71717A] mt-0.5">
-                {sched?.running ? `ทำงานอยู่ (${sched.timezone})` : "Standby"} · รอบถัดไป{" "}
-                {sched?.jobs?.[0]?.next_run_time
-                  ? new Date(sched.jobs[0].next_run_time).toLocaleString()
-                  : "Manual"}
-              </p>
-            </div>
-            <button
-              onClick={handleRunScan}
-              disabled={scanning}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#2E2E34] bg-[#161619] px-3 py-1.5 text-xs font-medium text-[#E4E4E7] hover:bg-[#232327]"
+          <div>
+            <label className="text-[12px] text-[#8E8C85] block mb-1">Dime!</label>
+            <select
+              value={settings.dime_tier}
+              onChange={(e) => {
+                const tier = e.target.value as "standard" | "dime_fan";
+                const freeMo = tier === "dime_fan" ? 5 : 1;
+                setSettings({
+                  ...settings,
+                  dime_tier: tier,
+                  free_trades_per_month: freeMo,
+                  free_trades_remaining: freeMo,
+                });
+              }}
+              className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-2.5 py-2.5 text-[#F3F2EE] font-medium"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
-              สแกนตอนนี้
-            </button>
+              <option value="standard">1 ฟรี/ด.</option>
+              <option value="dime_fan">Fan (5/ด.)</option>
+            </select>
           </div>
-
-          <div className="space-y-2 max-h-64 overflow-y-auto">
-            {alerts.length === 0 ? (
-              <div className="py-8 text-center text-[#71717A]">ไม่มีการแจ้งเตือน</div>
-            ) : (
-              alerts.map((a) => (
-                <div
-                  key={a.id}
-                  className={`rounded-md border px-3 py-2.5 flex items-start justify-between gap-2 ${
-                    a.acknowledged
-                      ? "border-[#1C1C20] bg-[#0D0D0F] opacity-45"
-                      : "border-[#232327] bg-[#161619]"
-                  }`}
-                >
-                  <div>
-                    <div className="font-medium text-[#F4F4F5] flex items-center gap-1.5">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          a.severity === "CRITICAL"
-                            ? "bg-[#EF4444]"
-                            : a.severity === "WARNING"
-                            ? "bg-[#F59E0B]"
-                            : "bg-[#10B981]"
-                        }`}
-                      />
-                      {a.title}
-                    </div>
-                    <p className="text-[11px] text-[#A1A1AA] mt-0.5">{a.message}</p>
-                  </div>
-                  {!a.acknowledged && (
-                    <button
-                      onClick={async () => {
-                        await api.ackAlert(a.id);
-                        onDataChanged();
-                      }}
-                      title="รับทราบ"
-                      className="rounded p-1 text-[#71717A] hover:text-[#10B981] shrink-0"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
+          <div>
+            <label className="text-[12px] text-[#8E8C85] block mb-1">ขั้นต่ำ ฿</label>
+            <input
+              type="number"
+              min={50}
+              step={50}
+              value={settings.min_order_thb}
+              onChange={(e) => setSettings({ ...settings, min_order_thb: Number(e.target.value) })}
+              className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] font-semibold num"
+            />
           </div>
         </div>
+
+        <button
+          type="submit"
+          className="w-full rounded-xl bg-[#F3F2EE] py-2.5 font-semibold text-[#0D0E0D]"
+        >
+          บันทึก
+        </button>
+      </form>
+
+      {/* Alerts */}
+      <section className="card-sheet p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-[#F3F2EE]">แจ้งเตือน</span>
+          <button
+            onClick={handleRunScan}
+            disabled={scanning}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#1C1E1C] px-3 py-1.5 text-[12px] font-medium text-[#F3F2EE]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
+            สแกน
+          </button>
+        </div>
+
+        {alerts.length === 0 ? (
+          <div className="py-4 text-center text-[13px] text-[#5D5B55]">ไม่มีแจ้งเตือน</div>
+        ) : (
+          <div className="space-y-2 max-h-60 overflow-y-auto">
+            {alerts.map((a) => (
+              <div
+                key={a.id}
+                className={`rounded-xl border px-3.5 py-3 flex items-start justify-between gap-2 ${
+                  a.acknowledged
+                    ? "border-white/[0.05] bg-[#101110] opacity-45"
+                    : "border-white/[0.08] bg-[#1C1E1C]"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-[13px] text-[#F3F2EE] flex items-center gap-2">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                        a.severity === "CRITICAL"
+                          ? "bg-[#E87166]"
+                          : a.severity === "WARNING"
+                          ? "bg-[#D9A74A]"
+                          : "bg-[#4CC38A]"
+                      }`}
+                    />
+                    <span className="truncate">{a.title}</span>
+                  </div>
+                  <p className="text-[12px] text-[#8E8C85] mt-1">{a.message}</p>
+                </div>
+                {!a.acknowledged && (
+                  <button
+                    onClick={async () => {
+                      await api.ackAlert(a.id);
+                      onDataChanged();
+                    }}
+                    aria-label="รับทราบ"
+                    className="rounded-lg p-1.5 text-[#8E8C85] hover:text-[#4CC38A] shrink-0"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
-      {/* Transaction Ledger */}
-      <section className="rounded-lg border border-[#232327] bg-[#111113] overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#1D1D21]">
-          <h3 className="text-sm font-medium text-[#F4F4F5]">ประวัติรายการซื้อขายทั้งหมด ({txHistory.length})</h3>
-          <a
-            href="/api/export/transactions.csv"
-            download
-            className="inline-flex items-center gap-1 rounded-md border border-[#2E2E34] bg-[#161619] px-3 py-1.5 text-xs text-[#A1A1AA] hover:text-white"
+      {/* History */}
+      <section className="card-sheet overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
+          <span className="font-semibold text-[#F3F2EE]">ประวัติ ({txHistory.length})</span>
+          <button
+            type="button"
+            onClick={() => api.downloadCsv("transactions")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#1C1E1C] px-3 py-1.5 text-[12px] font-medium text-[#F3F2EE]"
           >
-            <Download className="h-3.5 w-3.5" /> Export CSV
-          </a>
+            <Download className="h-3.5 w-3.5" /> Export
+          </button>
         </div>
-        <div className="overflow-x-auto max-h-72 overflow-y-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0D0D0F] border-b border-[#1D1D21] text-[11px] text-[#71717A] sticky top-0">
-              <tr>
-                <th className="px-5 py-2.5">วันที่</th>
-                <th className="px-3 py-2.5">คำสั่ง</th>
-                <th className="px-3 py-2.5">หุ้น</th>
-                <th className="px-3 py-2.5 text-right">จำนวน</th>
-                <th className="px-3 py-2.5 text-right">ราคา USD</th>
-                <th className="px-3 py-2.5 text-right">ยอด THB</th>
-                <th className="px-3 py-2.5 text-right">ค่าคอมฯ</th>
-                <th className="px-4 py-2.5">หมายเหตุ</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1C1C20] num">
-              {txHistory.map((t) => (
-                <tr key={t.id} className="hover:bg-[#17171A]">
-                  <td className="px-5 py-2 text-[#71717A]">{t.timestamp.slice(0, 10)}</td>
-                  <td className="px-3 py-2">
+
+        {txHistory.length === 0 ? (
+          <div className="py-6 text-center text-[13px] text-[#5D5B55]">ยังไม่มีรายการ</div>
+        ) : (
+          <div className="divide-y divide-white/[0.06] max-h-64 overflow-y-auto num">
+            {txHistory.map((t) => (
+              <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
                     <span
-                      className={`font-medium ${
+                      className={`font-semibold text-[12px] ${
                         t.action === "BUY" || t.action === "DEPOSIT_THB" || t.action === "DIVIDEND"
-                          ? "text-[#10B981]"
-                          : "text-[#EF4444]"
+                          ? "text-[#4CC38A]"
+                          : "text-[#E87166]"
                       }`}
                     >
                       {t.action}
                     </span>
-                  </td>
-                  <td className="px-3 py-2 font-semibold text-[#F4F4F5]">{t.ticker}</td>
-                  <td className="px-3 py-2 text-right text-[#E4E4E7]">
-                    {t.shares ? t.shares.toFixed(4) : "—"}
-                  </td>
-                  <td className="px-3 py-2 text-right text-[#A1A1AA]">
-                    {t.price_usd ? fmtUSD(t.price_usd) : "—"}
-                  </td>
-                  <td className="px-3 py-2 text-right text-[#F4F4F5]">{fmtTHB(t.amount_thb, 0)}</td>
-                  <td className="px-3 py-2 text-right text-[#71717A]">
-                    {t.used_free_trade ? "FREE" : fmtUSD(t.fee_usd)}
-                  </td>
-                  <td className="px-4 py-2 text-[#71717A] truncate max-w-[210px]">{t.notes}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    <span className="font-bold text-[#F3F2EE]">{t.ticker}</span>
+                  </div>
+                  <div className="text-[12px] text-[#8E8C85]">{t.timestamp.slice(0, 10)}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[#F3F2EE] font-semibold">{fmtTHB(t.amount_thb, 0)}</div>
+                  {t.price_usd > 0 && (
+                    <div className="text-[12px] text-[#8E8C85]">{fmtUSD(t.price_usd)}</div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

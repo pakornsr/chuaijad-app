@@ -310,7 +310,7 @@ export interface BacktestResult {
 export interface ParsedImportRow {
   date: string;
   ticker: string;
-  action: "BUY" | "SELL" | "HOLDING";
+  action: "BUY" | "SELL" | "HOLDING" | "DIVIDEND";
   shares: number;
   price_usd: number;
   amount_usd: number;
@@ -318,6 +318,7 @@ export interface ParsedImportRow {
   fx_rate: number;
   fee_usd: number;
   notes: string;
+  ref_id?: string;
 }
 
 export interface ImportPreviewResult {
@@ -333,6 +334,8 @@ export interface ImportPreviewResult {
 export interface ImapSyncResponse {
   status: string;
   emails_scanned: number;
+  skipped_already_synced?: number;
+  statement_anchor_date?: string | null;
   matched_subjects: string[];
   rows: ParsedImportRow[];
   warnings: string[];

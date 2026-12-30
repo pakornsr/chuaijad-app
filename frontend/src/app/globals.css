@@ -4,25 +4,38 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0a0a0b;
-  --surface: #111113;
-  --surface-hover: #17171a;
-  --border: #232327;
-  --border-strong: #323238;
-  --ink: #f4f4f5;
-  --ink-secondary: #a1a1aa;
-  --ink-muted: #71717a;
-  --mint: #10b981;
-  --red: #ef4444;
-  --amber: #f59e0b;
+  --canvas: #0d0e0d;
+  --rail: #111211;
+  --surface: #151615;
+  --inset: #1c1e1c;
+  --line: rgba(255, 255, 255, 0.06);
+  --ink: #f3f2ee;
+  --ink-2: #8e8c85;
+  --ink-3: #5d5b55;
+  --pos: #4cc38a;
+  --neg: #e87166;
+  --warn: #d9a74a;
 }
 
+html,
 body {
-  background-color: var(--bg);
+  background-color: var(--canvas);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Noto Sans Thai", "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", "IBM Plex Sans Thai", "Noto Sans Thai", "Sukhumvit Set", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+
+.card-sheet {
+  background-color: #151615;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 .num {
@@ -30,21 +43,40 @@ body {
 }
 
 .mono-num {
-  font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: "SF Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+.recharts-wrapper,
+.recharts-wrapper *:focus {
+  outline: none !important;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: #2b2d2b;
   border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
 }

@@ -119,7 +119,7 @@ def _sync_via_gmail_cli(db: PortfolioDB, pdf_password: str, fx_now: float) -> tu
 
 
 def _sync_via_inbox_folder(db: PortfolioDB, pdf_password: str, fx_now: float) -> int:
-    """Ingests any Dime! .pdf / .eml / .csv files dropped into dime-portfolio-ai/inbox/."""
+    """Ingests any Dime! .pdf / .eml / .csv files dropped into chuaijad-app/inbox/."""
     INBOX_DIR.mkdir(parents=True, exist_ok=True)
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 

@@ -1,8 +1,33 @@
-# Dime! US Portfolio Co-Pilot (สรุปยอดพอร์ตหุ้นอเมริกา & ปรับพอร์ตอัตโนมัติ)
+# ช่วยจัด (ChuaiJad) — Dime! US Portfolio Co-Pilot
 
-แดชบอร์ดสรุปพอร์ตหุ้นสหรัฐฯ บนแอป **Dime! (KKP Securities)** แบบครบวงจร — ดึงใบยืนยันซื้อขาย (Confirmation Note) และ Monthly Statement จาก**อีเมลของคุณเอง**มาสรุปกำไรขาดทุนสะสมตั้งแต่เริ่มลงทุน (Realized / Unrealized / ปันผล / XIRR) พร้อมระบบให้คะแนนหุ้นสไตล์ **Growth × Value (GARP+)** และสร้างคำสั่งปรับพอร์ตที่คำนวณค่าคอมฯ และสิทธิ์ Free Trade ของ Dime! ให้อัตโนมัติ
+แอปมือถือ Android (**`ช่วยจัด`**) และเว็บแดชบอร์ดสรุปพอร์ตหุ้นสหรัฐฯ บนแอป **Dime! (KKP Securities)** แบบครบวงจร — ดึงใบยืนยันซื้อขาย (Confirmation Note) และ Monthly Statement จาก**อีเมลของคุณเอง**มาสรุปกำไรขาดทุนสะสมตั้งแต่เริ่มลงทุน (Realized / Unrealized / ปันผล / XIRR) พร้อมระบบคัดหุ้นและปรับพอร์ตตามแนวทางการลงทุนของคุณ (**VI + Growth**, **VI คุ้มค่า**, **Growth**, **Quality**, **มั่นคง**) โดยคำนวณค่าคอมฯ และสิทธิ์ Free Trade ของ Dime! ให้อัตโนมัติ
 
-> **ความเป็นส่วนตัว 100% (Local-First):** ข้อมูลพอร์ต อีเมล App Password รหัสเปิด PDF และฐานข้อมูล SQLite (`data/dime_portfolio.db`) ทั้งหมดทำงานและจัดเก็บอยู่เฉพาะบนเครื่องของคุณเท่านั้น ไม่มีการส่งข้อมูลพอร์ตหรือรหัสผ่านไปยังเซิร์ฟเวอร์ภายนอก
+> **ความเป็นส่วนตัว 100% (Local-First / On-Device):** ข้อมูลพอร์ต อีเมล App Password รหัสเปิด PDF และฐานข้อมูลทั้งหมดทำงานและจัดเก็บอยู่เฉพาะบนเครื่องของคุณเท่านั้น (บนมือถือ Android ทำงานแบบ Standalone ในเครื่องโดยไม่ต้องเปิดเซิร์ฟเวอร์คอมพิวเตอร์)
+
+---
+
+## ดาวน์โหลดแอป Android (`ช่วยจัด`)
+
+ติดตั้งไฟล์ **`ChuaiJad-v1.0.apk`** ได้ทันทีจากหน้า **[GitHub Releases](https://github.com/pakornsr/chuaijad-app/releases)** โดยไม่ต้องรัน Backend บนคอมพิวเตอร์:
+
+- **Standalone 100% บนมือถือ**: คำนวณคะแนนหุ้น, Fair Value 3 โมเดล, ปรับพอร์ต, XIRR และ Backtest ภายในเครื่อง
+- **ราคาตลาดและอัตราแลกเปลี่ยนสด**: ดึงราคาหุ้น US, เป้าหมายนักวิเคราะห์ และค่าเงิน USD/THB จาก Yahoo Finance โดยตรง
+- **ซิงก์อีเมล & ถอดรหัส PDF KKP บนเครื่อง**: รองรับ IMAP SSL (Gmail / Outlook / iCloud / Yahoo) + ถอดรหัส PDF ที่ใส่รหัสวันเกิด (`DDMMYYYY` พ.ศ./ค.ศ.) บน Android โดยตรง
+- **5 แนวทางการลงทุน (Investment Approaches)**: สลับแนวทางคัดหุ้นและจัดพอร์ตได้ทันที — `VI + Growth` (ค่าเริ่มต้น), `VI คุ้มค่า`, `Growth`, `Quality`, และ `มั่นคง`
+
+### วิธี Build ไฟล์ APK ด้วยตัวเอง
+
+ต้องมี **Node.js 18+**, **Java JDK 21**, และ **Android SDK**:
+
+```bash
+cd frontend
+npm install
+npm run build:mobile
+npx cap copy android
+cd ..
+./scripts/build-apk.sh
+# ได้ไฟล์ ช่วยจัด.apk ที่ root ของโปรเจ็ค
+```
 
 ---
 
@@ -26,8 +51,8 @@
 ### 1. ดาวน์โหลดและติดตั้ง
 
 ```bash
-git clone https://github.com/pakornsr/dime-portfolio-ai.git
-cd dime-portfolio-ai
+git clone https://github.com/pakornsr/chuaijad-app.git
+cd chuaijad-app
 
 # ติดตั้ง Python dependencies
 python3 -m pip install -r backend/requirements.txt
@@ -124,7 +149,9 @@ cp .env.example .env
 - `backend/services/dime_connector.py` — IMAP Email Auto-Sync, `.eml` parser, Smart Paste & Screenshot Vision
 - `backend/services/importer.py` — KKP/Dime! PDF Monthly Statement & Trade Confirmation parser + CSV importer
 - `backend/engine/` — GARP+ Scoring, 3-Model Valuation, Dime! Fee-Aware Rebalancer, Lifetime Performance (XIRR), Backtester
-- `frontend/` — Next.js 15 + Tailwind CSS + Recharts Dashboard (`:3010`)
+- `frontend/` — Next.js 15 + Tailwind CSS + Recharts Dashboard (`:3010`) + Standalone On-Device Engine (`frontend/src/lib/native/`)
+- `frontend/android/` — Capacitor Android App (`ช่วยจัด`) พร้อม Native Java Plugin (`DimeNativePlugin.java`) สำหรับ Yahoo Finance, RSS ข่าว, PDFBox ถอดรหัส PDF KKP และ IMAPS Email Sync
+- `scripts/build-apk.sh` — สคริปต์สร้างไฟล์ `ช่วยจัด.apk`
 
 ---
 

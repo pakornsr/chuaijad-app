@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Check,
   ClipboardPaste,
@@ -18,7 +18,8 @@ import type {
   ParsedImportRow,
   PortfolioSnapshot,
 } from "@/lib/types";
-import { api, fmtUSD } from "@/lib/api";
+import { api, fmtUSD, openExternalLink } from "@/lib/api";
+import { pushBackHandler } from "@/lib/backNav";
 
 interface Props {
   open: boolean;
@@ -27,7 +28,7 @@ interface Props {
   onSynced: () => void;
 }
 
-type ConnectChannel = "grid" | "paste" | "gmail" | "file";
+type ConnectChannel = "gmail" | "grid" | "paste" | "file";
 
 interface DraftHoldingRow {
   ticker: string;
@@ -35,11 +36,11 @@ interface DraftHoldingRow {
   avg_cost_usd: string;
 }
 
-const POPULAR_US = ["NVDA", "MSFT", "GOOGL", "AMZN", "META", "AAPL", "TSLA", "PLTR", "VST", "MU", "APP", "LEU"];
+const POPULAR_US = ["NVDA", "MSFT", "GOOGL", "AMZN", "META", "AAPL", "TSLA", "PLTR", "VST", "MU"];
 
 const IMAP_PRESETS = [
   { label: "Gmail", host: "imap.gmail.com" },
-  { label: "Outlook / Hotmail", host: "outlook.office365.com" },
+  { label: "Outlook", host: "outlook.office365.com" },
   { label: "iCloud", host: "imap.mail.me.com" },
   { label: "Yahoo", host: "imap.mail.yahoo.com" },
 ];
@@ -70,7 +71,6 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
       : [
           { ticker: "", shares: "", avg_cost_usd: "" },
           { ticker: "", shares: "", avg_cost_usd: "" },
-          { ticker: "", shares: "", avg_cost_usd: "" },
         ]
   );
   const [gridThbCash, setGridThbCash] = useState(
@@ -88,9 +88,8 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
   const [imapPassword, setImapPassword] = useState("");
   const [imapHost, setImapHost] = useState(snapshot.connection.imap_host || "imap.gmail.com");
   const [imapPdfPw, setImapPdfPw] = useState("");
-  const [imapDays, setImapDays] = useState(365);
+  const [imapDaysInput, setImapDaysInput] = useState("1825");
   const [imapSaveCreds, setImapSaveCreds] = useState(true);
-  const [imapAutoSync, setImapAutoSync] = useState(true);
   const [imapReplaceExisting, setImapReplaceExisting] = useState(snapshot.connection.is_sample);
   const [imapResult, setImapResult] = useState<ImapSyncResponse | null>(null);
 
@@ -104,10 +103,17 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    return pushBackHandler(() => {
+      onClose();
+      return true;
+    });
+  }, [open, onClose]);
+
   if (!open) return null;
 
-  const isImageFile = (f: File | null) =>
-    Boolean(f && /\.(png|jpe?g|webp|heic)$/i.test(f.name));
+  const isImageFile = (f: File | null) => Boolean(f && /\.(png|jpe?g|webp|heic)$/i.test(f.name));
   const isPdfOrEml = (f: File | null) => Boolean(f && /\.(pdf|eml)$/i.test(f.name));
 
   const updateRow = (idx: number, field: keyof DraftHoldingRow, val: string) => {
@@ -144,7 +150,7 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
         .filter((r) => r.ticker && r.shares > 0 && r.avg_cost_usd > 0);
 
       if (valid.length === 0) {
-        setError("กรุณากรอกอย่างน้อย 1 ตัวหุ้น พร้อมจำนวนหุ้นและต้นทุนเฉลี่ย (USD)");
+        setError("กรุณากรอกอย่างน้อย 1 หุ้น");
         return;
       }
 
@@ -154,11 +160,11 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
         usd_fcd_balance: Math.max(0, Number(gridUsdFcd) || 0),
         connection_method: "direct_dime_us",
       });
-      setSuccess(`บันทึกพอร์ต Dime! US (${res.holdings_saved} หุ้น) เรียบร้อยแล้ว`);
+      setSuccess(`บันทึก ${res.holdings_saved} หุ้นแล้ว`);
       onSynced();
-      setTimeout(() => onClose(), 650);
+      setTimeout(() => onClose(), 600);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "บันทึกพอร์ตไม่สำเร็จ");
+      setError(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
@@ -215,11 +221,11 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
         cash_thb: preview.detected_cash_thb ?? null,
         cash_usd_fcd: preview.detected_cash_usd ?? null,
       });
-      setSuccess(`เชื่อมต่อและนำเข้า ${res.rows_imported} รายการเข้าพอร์ต Dime! US แล้ว`);
+      setSuccess(`นำเข้า ${res.rows_imported} รายการแล้ว`);
       onSynced();
-      setTimeout(() => onClose(), 700);
+      setTimeout(() => onClose(), 650);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "นำเข้าข้อมูลไม่สำเร็จ");
+      setError(e instanceof Error ? e.message : "นำเข้าไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
@@ -230,25 +236,45 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
     setError(null);
     setSuccess(null);
     try {
+      const parsedDays = Math.max(7, Math.min(3650, Number.parseInt(imapDaysInput, 10) || 365));
+      setImapDaysInput(String(parsedDays));
       const payload = {
         email_address: imapEmail.trim(),
         app_password: imapPassword.replace(/\s+/g, ""),
         imap_host: imapHost.trim() || "imap.gmail.com",
         pdf_password: imapPdfPw.trim(),
-        lookback_days: imapDays,
+        lookback_days: parsedDays,
         save_credentials: imapSaveCreds,
-        enable_auto_sync: imapAutoSync,
+        enable_auto_sync: true,
         replace_existing: imapReplaceExisting,
       };
       const res = commit ? await api.imapSync(payload) : await api.imapPreview(payload);
       setImapResult(res);
-      if (commit && res.status === "ok" && (res.committed || 0) > 0) {
-        setSuccess(`ซิงก์คำสั่งซื้อขายจากอีเมล Dime! จำนวน ${res.committed} รายการเรียบร้อยแล้ว`);
+      if (res.status !== "ok") {
+        setError(res.warnings[0] || "เชื่อมต่ออีเมลไม่สำเร็จ");
+      } else if (commit && (res.committed || 0) > 0) {
+        const stmtHint = res.statement_anchor_date ? ` · Statement ${res.statement_anchor_date}` : "";
+        setSuccess(`ซิงก์ ${res.committed} รายการแล้ว${stmtHint}`);
         onSynced();
-        setTimeout(() => onClose(), 800);
+        setTimeout(() => onClose(), 850);
+      } else if (commit && (res.skipped_already_synced || 0) > 0 && res.emails_scanned === 0) {
+        setSuccess(`อัปเดตล่าสุดแล้ว ไม่มีเมลใหม่ (ข้าม ${res.skipped_already_synced} ฉบับเดิม)`);
+        onSynced();
+        setTimeout(() => onClose(), 900);
+      } else if (commit && res.rows.length > 0) {
+        setSuccess(`ข้อมูลล่าสุดแล้ว (พบ ${res.rows.length} รายการ ไม่มีรายการใหม่)`);
+        onSynced();
+        setTimeout(() => onClose(), 900);
+      } else if (res.rows.length === 0) {
+        setError(
+          res.warnings[0] ||
+            `สแกน ${res.emails_scanned} ฉบับ แต่ไม่พบรายการหุ้น US (เช็กรหัสเปิด PDF 8 หลักวันเกิด หรือลองเลือก "ทั้งหมด")`
+        );
+      } else {
+        setSuccess(`พบ ${res.rows.length} รายการจาก ${res.emails_scanned} อีเมล — กด "ซิงก์และบันทึก" ได้เลย`);
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "เชื่อมต่อ Gmail/IMAP ไม่สำเร็จ");
+      setError(e instanceof Error ? e.message : "เชื่อมต่ออีเมลไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
@@ -271,33 +297,27 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
   };
 
   const channelTabs: { id: ConnectChannel; label: string; icon: React.ReactNode }[] = [
-    { id: "gmail", label: "ซิงก์อีเมลอัตโนมัติ (IMAP)", icon: <Mail className="h-3.5 w-3.5" /> },
-    { id: "grid", label: "กรอกพอร์ตจริง", icon: <Table2 className="h-3.5 w-3.5" /> },
-    { id: "paste", label: "แปะข้อความ / Live Text", icon: <ClipboardPaste className="h-3.5 w-3.5" /> },
-    { id: "file", label: "ไฟล์ PDF / EML / รูปแคป", icon: <FileUp className="h-3.5 w-3.5" /> },
+    { id: "gmail", label: "อีเมล", icon: <Mail className="h-3.5 w-3.5" /> },
+    { id: "grid", label: "กรอกเอง", icon: <Table2 className="h-3.5 w-3.5" /> },
+    { id: "paste", label: "แปะข้อความ", icon: <ClipboardPaste className="h-3.5 w-3.5" /> },
+    { id: "file", label: "ไฟล์ / รูป", icon: <FileUp className="h-3.5 w-3.5" /> },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
-      <div className="w-full max-w-3xl rounded-lg border border-[#2E2E34] bg-[#111113] overflow-hidden my-auto">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#232327]">
-          <div>
-            <h2 className="text-base font-semibold text-[#F4F4F5]">
-              ซิงก์พอร์ตหุ้น US จาก Dime!
-            </h2>
-            <p className="text-xs text-[#71717A] mt-0.5">
-              ข้อมูลทั้งหมดเก็บไว้เฉพาะในฐานข้อมูลบนเครื่องของคุณเท่านั้น
-            </p>
-          </div>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-t-2xl sm:rounded-2xl border border-white/[0.08] bg-[#151615] overflow-hidden sm:my-auto max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06] shrink-0">
+          <h2 className="text-[15px] font-semibold text-[#F3F2EE]">เชื่อมข้อมูลพอร์ต Dime!</h2>
           <button
             onClick={onClose}
-            className="rounded-md p-1.5 text-[#71717A] hover:bg-[#1C1C20] hover:text-white"
+            aria-label="ปิด"
+            className="rounded-full p-1.5 text-[#8E8C85] hover:bg-white/[0.06] hover:text-[#F3F2EE]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-1 px-6 border-b border-[#232327] bg-[#0D0D0F] overflow-x-auto">
+        <div className="grid grid-cols-4 border-b border-white/[0.06] bg-[#101110] shrink-0">
           {channelTabs.map((t) => (
             <button
               key={t.id}
@@ -306,10 +326,10 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
                 setError(null);
                 setSuccess(null);
               }}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition ${
+              className={`flex items-center justify-center gap-1.5 border-b-2 py-3 text-[13px] font-medium transition ${
                 channel === t.id
-                  ? "border-[#F4F4F5] text-[#F4F4F5]"
-                  : "border-transparent text-[#71717A] hover:text-[#E4E4E7]"
+                  ? "border-[#F3F2EE] text-[#F3F2EE]"
+                  : "border-transparent text-[#8E8C85]"
               }`}
             >
               {t.icon}
@@ -318,50 +338,31 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
           ))}
         </div>
 
-        <div className="p-6 max-h-[72vh] overflow-y-auto space-y-4">
+        <div className="p-5 overflow-y-auto space-y-4 text-[14px]">
           {error && (
-            <div className="rounded-md border border-[#3F1D21] bg-[#190F11] px-3.5 py-2.5 text-xs text-[#EF4444]">
+            <div className="rounded-xl border border-[#E87166]/25 bg-[#E87166]/10 px-3.5 py-2.5 text-[13px] text-[#E87166]">
               {error}
             </div>
           )}
           {success && (
-            <div className="rounded-md border border-[#143529] bg-[#0D1E18] px-3.5 py-2.5 text-xs text-[#10B981] flex items-center gap-2">
+            <div className="rounded-xl border border-[#4CC38A]/25 bg-[#4CC38A]/10 px-3.5 py-2.5 text-[13px] text-[#4CC38A] flex items-center gap-2">
               <Check className="h-4 w-4 shrink-0" />
               {success}
             </div>
           )}
 
           {channel === "gmail" && (
-            <div className="space-y-4 text-xs">
-              <div className="rounded-md border border-[#232327] bg-[#0D0D0F] p-3.5 text-[#A1A1AA] leading-relaxed space-y-1.5">
-                <div>
-                  เชื่อมต่อกับ<strong>อีเมลของคุณเอง</strong>ที่รับใบยืนยันซื้อขายจาก KKP / Dime! (รองรับ Gmail, Outlook, iCloud, Yahoo) ข้อมูลและรหัสผ่านจะเก็บไว้เฉพาะใน SQLite บนเครื่องของคุณเท่านั้น
-                </div>
-                <div className="text-[11px] text-[#71717A]">
-                  สำหรับ Gmail: เปิด 2-Step Verification แล้วสร้าง <strong>App Password 16 หลัก</strong> ที่{" "}
-                  <a
-                    href="https://myaccount.google.com/apppasswords"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[#10B981] underline hover:text-[#34D399]"
-                  >
-                    myaccount.google.com/apppasswords
-                  </a>{" "}
-                  (วางพร้อมเว้นวรรคได้ ระบบตัดช่องว่างให้อัตโนมัติ)
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-[#71717A] mr-1">ผู้ให้บริการอีเมล:</span>
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap gap-1.5">
                 {IMAP_PRESETS.map((p) => (
                   <button
                     key={p.host}
                     type="button"
                     onClick={() => setImapHost(p.host)}
-                    className={`rounded border px-2 py-0.5 text-[11px] transition ${
+                    className={`rounded-full border px-3 py-1 text-[12px] transition ${
                       imapHost === p.host
-                        ? "border-[#F4F4F5] bg-[#F4F4F5] text-[#0A0A0B] font-medium"
-                        : "border-[#232327] bg-[#161619] text-[#A1A1AA] hover:text-white"
+                        ? "border-[#F3F2EE] bg-[#F3F2EE] text-[#0D0E0D] font-medium"
+                        : "border-white/[0.08] bg-[#1C1E1C] text-[#8E8C85]"
                     }`}
                   >
                     {p.label}
@@ -371,7 +372,7 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] text-[#A1A1AA] mb-1">อีเมลของคุณที่ผูกกับ Dime!</label>
+                  <label className="block text-[12px] text-[#8E8C85] mb-1">อีเมล</label>
                   <input
                     type="email"
                     placeholder="you@gmail.com"
@@ -382,114 +383,183 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
                       const detected = detectImapHost(val);
                       if (detected) setImapHost(detected);
                     }}
-                    className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5]"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#A1A1AA] mb-1">
-                    App Password (16 หลัก)
-                    {snapshot.connection.has_imap_password && " · บันทึกไว้แล้ว"}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="text-[12px] text-[#8E8C85]">
+                      App Password {snapshot.connection.has_imap_password && "· บันทึกแล้ว"}
+                    </label>
+                    <div className="flex items-center gap-2.5">
+                      <a
+                        href="https://myaccount.google.com/signinoptions/two-step-verification"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => {
+                          if (api.isNativeAndroid()) {
+                            e.preventDefault();
+                            openExternalLink(
+                              "https://myaccount.google.com/signinoptions/two-step-verification"
+                            );
+                          }
+                        }}
+                        className="text-[11px] text-[#8E8C85] underline hover:text-[#F3F2EE]"
+                      >
+                        เปิด 2-Step
+                      </a>
+                      <a
+                        href="https://myaccount.google.com/apppasswords"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => {
+                          if (api.isNativeAndroid()) {
+                            e.preventDefault();
+                            openExternalLink("https://myaccount.google.com/apppasswords");
+                          }
+                        }}
+                        className="text-[11px] text-[#4CC38A] underline"
+                      >
+                        สร้างรหัส
+                      </a>
+                    </div>
+                  </div>
                   <input
                     type="password"
-                    placeholder="xxxx xxxx xxxx xxxx"
+                    placeholder="16 หลัก (ไม่ใช่รหัสผ่านปกติ)"
                     value={imapPassword}
                     onChange={(e) => setImapPassword(e.target.value)}
-                    className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5]"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE]"
                   />
+                  <p className="mt-1.5 text-[11px] leading-snug text-[#8E8C85]">
+                    ถ้า Google ขึ้น Not available ให้เปิด 2-Step Verification ก่อน (หรือเลือกแท็บ{" "}
+                    <button
+                      type="button"
+                      onClick={() => setChannel("file")}
+                      className="text-[#F3F2EE] underline"
+                    >
+                      ไฟล์ / รูป
+                    </button>{" "}
+                    แทนได้เลย)
+                  </p>
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#A1A1AA] mb-1">
-                    รหัสเปิด PDF KKP (วันเดือนปีเกิด 8 หลัก พ.ศ. หรือ ค.ศ.)
+                  <label className="block text-[12px] text-[#8E8C85] mb-1">
+                    รหัสเปิด PDF (วันเกิด 8 หลัก พ.ศ./ค.ศ.)
                   </label>
                   <input
                     type="password"
-                    placeholder="เช่น 01012535 หรือ 01011992"
+                    placeholder="DDMMYYYY"
                     value={imapPdfPw}
                     onChange={(e) => setImapPdfPw(e.target.value)}
-                    className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5]"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE]"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] text-[#A1A1AA] mb-1">IMAP Host</label>
-                    <input
-                      type="text"
-                      value={imapHost}
-                      onChange={(e) => setImapHost(e.target.value)}
-                      className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-2 text-[#F4F4F5]"
-                    />
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[12px] text-[#8E8C85]">ย้อนหลัง (วัน)</label>
+                    <div className="flex items-center gap-1">
+                      {[
+                        { d: 365, label: "1Y" },
+                        { d: 730, label: "2Y" },
+                        { d: 1825, label: "ทั้งหมด" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.d}
+                          type="button"
+                          onClick={() => setImapDaysInput(String(opt.d))}
+                          className={`rounded-md px-1.5 py-0.5 text-[11px] num ${
+                            imapDaysInput === String(opt.d)
+                              ? "bg-[#F3F2EE] text-[#0D0E0D] font-semibold"
+                              : "bg-[#1C1E1C] text-[#8E8C85]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] text-[#A1A1AA] mb-1">ย้อนหลัง (วัน)</label>
-                    <input
-                      type="number"
-                      min={7}
-                      max={1825}
-                      value={imapDays}
-                      onChange={(e) => setImapDays(Number(e.target.value) || 365)}
-                      className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-2.5 py-2 text-[#F4F4F5] num"
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="365"
+                    value={imapDaysInput}
+                    onChange={(e) => setImapDaysInput(e.target.value.replace(/[^\d]/g, ""))}
+                    onBlur={() => {
+                      const n = Math.max(7, Math.min(3650, Number.parseInt(imapDaysInput, 10) || 365));
+                      setImapDaysInput(String(n));
+                    }}
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE] num"
+                  />
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-4 text-[#A1A1AA]">
-                <label className="flex items-center gap-1.5">
+              <div className="flex flex-wrap gap-4 text-[13px] text-[#C5C2BA]">
+                <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={imapSaveCreds}
                     onChange={(e) => setImapSaveCreds(e.target.checked)}
-                    className="accent-[#10B981]"
+                    className="accent-[#4CC38A]"
                   />
-                  จำการตั้งค่าไว้ในเครื่องนี้
+                  จำไว้ในเครื่องนี้
                 </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={imapAutoSync}
-                    onChange={(e) => setImapAutoSync(e.target.checked)}
-                    className="accent-[#10B981]"
-                  />
-                  เปิดซิงก์อัตโนมัติทุกวัน 20:00 น. และปุ่มซิงก์อีเมล
-                </label>
-                <label className="flex items-center gap-1.5">
+                <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={imapReplaceExisting}
                     onChange={(e) => setImapReplaceExisting(e.target.checked)}
-                    className="accent-[#10B981]"
+                    className="accent-[#4CC38A]"
                   />
-                  แทนที่พอร์ตเดิมทั้งหมด (แนะนำตอนเชื่อมครั้งแรกจาก Demo)
+                  ซิงก์ใหม่ทั้งหมด (รีเซ็ตและเทียบยอดใหม่)
                 </label>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   onClick={() => handleImapAction(false)}
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2E2E34] px-4 py-2 font-medium text-[#E4E4E7] hover:bg-[#1C1C20] disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#1C1E1C] py-2.5 font-medium text-[#F3F2EE] disabled:opacity-50"
                 >
                   {busy && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
-                  ทดสอบค้นหาอีเมล Dime!
+                  ทดสอบ
                 </button>
                 <button
                   onClick={() => handleImapAction(true)}
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#F4F4F5] px-4 py-2 font-medium text-[#0A0A0B] hover:bg-white disabled:opacity-50"
+                  className="rounded-xl bg-[#F3F2EE] py-2.5 font-semibold text-[#0D0E0D] disabled:opacity-50"
                 >
-                  ซิงก์และบันทึกทันที
+                  ซิงก์และบันทึก
                 </button>
               </div>
 
               {imapResult && (
-                <div className="rounded-md border border-[#232327] bg-[#0D0D0F] p-3.5 space-y-2">
-                  <div className="font-semibold text-[#F4F4F5]">
-                    สแกนอีเมล KKP/Dime! {imapResult.emails_scanned} ฉบับ · พบ{" "}
-                    {imapResult.rows.length} รายการ
+                <div className="rounded-xl border border-white/[0.06] bg-[#101110] p-3.5 space-y-1.5">
+                  <div className="font-medium text-[#F3F2EE]">
+                    อ่านเมลใหม่ {imapResult.emails_scanned} ฉบับ
+                    {(imapResult.skipped_already_synced || 0) > 0 && (
+                      <span className="text-[#8E8C85]">
+                        {" "}· ข้าม {imapResult.skipped_already_synced} ฉบับเดิม
+                      </span>
+                    )}
+                    {" "}· พบ {imapResult.rows.length} รายการ
                   </div>
+                  {imapResult.statement_anchor_date && (
+                    <div className="text-[12px] text-[#4CC38A]">
+                      อ้างอิง Monthly Statement ล่าสุด: {imapResult.statement_anchor_date}
+                    </div>
+                  )}
+                  {imapResult.matched_subjects.length > 0 && (
+                    <div className="text-[11px] text-[#8E8C85] space-y-0.5">
+                      {imapResult.matched_subjects.slice(0, 3).map((subj, i) => (
+                        <div key={i} className="truncate">
+                          · {subj}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {imapResult.warnings.map((w, i) => (
-                    <div key={i} className="text-[11px] text-[#F59E0B]">
+                    <div key={i} className="text-[12px] text-[#D9A74A]">
                       • {w}
                     </div>
                   ))}
@@ -499,74 +569,56 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
           )}
 
           {channel === "grid" && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-[#71717A] mr-1">เพิ่มเร็ว:</span>
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap gap-1.5">
                 {POPULAR_US.map((tk) => (
                   <button
                     key={tk}
                     type="button"
                     onClick={() => addQuickTicker(tk)}
-                    className="rounded border border-[#232327] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-[#E4E4E7] hover:border-[#52525B]"
+                    className="rounded-full border border-white/[0.08] bg-[#1C1E1C] px-2.5 py-1 text-[12px] text-[#F3F2EE]"
                   >
                     + {tk}
                   </button>
                 ))}
               </div>
 
-              <div className="rounded-md border border-[#232327] overflow-hidden">
-                <table className="w-full text-xs">
-                  <thead className="bg-[#0D0D0F] border-b border-[#232327] text-[11px] text-[#71717A]">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Ticker</th>
-                      <th className="px-3 py-2 text-right">Shares</th>
-                      <th className="px-3 py-2 text-right">Avg Cost (USD)</th>
-                      <th className="px-2 py-2 w-10"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1C1C20]">
-                    {rows.map((r, idx) => (
-                      <tr key={idx}>
-                        <td className="px-3 py-1.5">
-                          <input
-                            type="text"
-                            placeholder="NVDA"
-                            value={r.ticker}
-                            onChange={(e) => updateRow(idx, "ticker", e.target.value)}
-                            className="w-full rounded border border-[#2E2E34] bg-[#0A0A0B] px-2 py-1.5 text-xs font-semibold uppercase text-[#F4F4F5]"
-                          />
-                        </td>
-                        <td className="px-3 py-1.5">
-                          <input
-                            type="number"
-                            step="0.0001"
-                            value={r.shares}
-                            onChange={(e) => updateRow(idx, "shares", e.target.value)}
-                            className="w-full rounded border border-[#2E2E34] bg-[#0A0A0B] px-2 py-1.5 text-right text-xs num text-[#F4F4F5]"
-                          />
-                        </td>
-                        <td className="px-3 py-1.5">
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={r.avg_cost_usd}
-                            onChange={(e) => updateRow(idx, "avg_cost_usd", e.target.value)}
-                            className="w-full rounded border border-[#2E2E34] bg-[#0A0A0B] px-2 py-1.5 text-right text-xs num text-[#F4F4F5]"
-                          />
-                        </td>
-                        <td className="px-2 py-1.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
-                            className="text-[#52525B] hover:text-[#EF4444]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="space-y-2">
+                {rows.map((r, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                    <input
+                      type="text"
+                      placeholder="หุ้น"
+                      value={r.ticker}
+                      onChange={(e) => updateRow(idx, "ticker", e.target.value)}
+                      className="col-span-3 rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-2.5 py-2.5 font-semibold uppercase text-[#F3F2EE]"
+                    />
+                    <input
+                      type="number"
+                      step="0.0001"
+                      placeholder="จำนวน"
+                      value={r.shares}
+                      onChange={(e) => updateRow(idx, "shares", e.target.value)}
+                      className="col-span-4 rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-2.5 py-2.5 text-right num text-[#F3F2EE]"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="ต้นทุน $"
+                      value={r.avg_cost_usd}
+                      onChange={(e) => updateRow(idx, "avg_cost_usd", e.target.value)}
+                      className="col-span-4 rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-2.5 py-2.5 text-right num text-[#F3F2EE]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="ลบแถว"
+                      className="col-span-1 flex justify-center text-[#5D5B55] hover:text-[#E87166]"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
 
               <button
@@ -574,142 +626,112 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
                 onClick={() =>
                   setRows((prev) => [...prev, { ticker: "", shares: "", avg_cost_usd: "" }])
                 }
-                className="inline-flex items-center gap-1 text-xs text-[#A1A1AA] hover:text-white"
+                className="inline-flex items-center gap-1.5 text-[13px] text-[#C5C2BA] hover:text-[#F3F2EE]"
               >
-                <Plus className="h-3.5 w-3.5" /> เพิ่มแถวหุ้น
+                <Plus className="h-4 w-4" /> เพิ่มแถว
               </button>
 
-              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-[#232327] text-xs">
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/[0.06]">
                 <div>
-                  <label className="block text-[11px] text-[#A1A1AA] mb-1">THB Wallet</label>
+                  <label className="block text-[12px] text-[#8E8C85] mb-1">THB Wallet</label>
                   <input
                     type="number"
                     value={gridThbCash}
                     onChange={(e) => setGridThbCash(e.target.value)}
-                    className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 num text-[#F4F4F5]"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 num text-[#F3F2EE]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-[#A1A1AA] mb-1">USD FCD ($)</label>
+                  <label className="block text-[12px] text-[#8E8C85] mb-1">USD FCD ($)</label>
                   <input
                     type="number"
                     value={gridUsdFcd}
                     onChange={(e) => setGridUsdFcd(e.target.value)}
-                    className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 num text-[#F4F4F5]"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 num text-[#F3F2EE]"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  onClick={onClose}
-                  className="rounded-md border border-[#2E2E34] px-4 py-2 text-xs text-[#A1A1AA]"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  onClick={handleSaveGrid}
-                  disabled={busy}
-                  className="rounded-md bg-[#F4F4F5] px-5 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white disabled:opacity-50"
-                >
-                  {busy ? "กำลังบันทึก..." : "บันทึกพอร์ต"}
-                </button>
-              </div>
+              <button
+                onClick={handleSaveGrid}
+                disabled={busy}
+                className="w-full rounded-xl bg-[#F3F2EE] py-3 font-semibold text-[#0D0E0D] disabled:opacity-50"
+              >
+                {busy ? "กำลังบันทึก..." : "บันทึกพอร์ต"}
+              </button>
             </div>
           )}
 
           {channel === "paste" && (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <textarea
-                rows={6}
-                placeholder={`NVDA 5.0000 120.00\nMSFT 2.0000 410.00\nหรือวางข้อความที่คัดลอกจากแคปหน้าจอแอป Dime!`}
+                rows={5}
+                placeholder={`NVDA 5.0 120.00\nMSFT 2.0 410.00\nหรือวางข้อความที่คัดลอกจากหน้าพอร์ต Dime!`}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
-                className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] p-3 text-xs mono-num text-[#F4F4F5]"
+                className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] p-3 mono-num text-[#F3F2EE]"
               />
               <button
                 onClick={handleParsePaste}
                 disabled={busy || !pasteText.trim()}
-                className="rounded-md bg-[#F4F4F5] px-4 py-2 text-xs font-medium text-[#0A0A0B] hover:bg-white disabled:opacity-50"
+                className="w-full rounded-xl bg-[#F3F2EE] py-3 font-semibold text-[#0D0E0D] disabled:opacity-50"
               >
-                {busy ? "กำลังแยกข้อมูล..." : "อ่านรายการหุ้น"}
+                {busy ? "กำลังอ่าน..." : "อ่านรายการ"}
               </button>
 
               {pastePreview && (
-                <div className="rounded-md border border-[#232327] bg-[#0D0D0F] p-4 space-y-3 text-xs">
+                <div className="rounded-xl border border-white/[0.06] bg-[#101110] p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium text-[#F4F4F5]">
+                    <span className="font-medium text-[#F3F2EE]">
                       พบ {pastePreview.rows.length} รายการ
                     </span>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#A1A1AA]">
+                    <label className="flex items-center gap-1.5 text-[12px] text-[#C5C2BA]">
                       <input
                         type="checkbox"
                         checked={pasteReplace}
                         onChange={(e) => setPasteReplace(e.target.checked)}
-                        className="accent-[#10B981]"
+                        className="accent-[#4CC38A]"
                       />
-                      แทนที่พอร์ตเดิมทั้งหมด
+                      แทนที่พอร์ตเดิม
                     </label>
                   </div>
+                  {pastePreview.warnings.map((w, i) => (
+                    <div key={i} className="text-[12px] text-[#D9A74A]">
+                      • {w}
+                    </div>
+                  ))}
                   {pastePreview.rows.length > 0 && (
                     <>
-                      <div className="rounded border border-[#232327] overflow-hidden">
-                        <table className="w-full text-[11px]">
-                          <thead className="bg-[#111113] text-[#71717A] border-b border-[#232327]">
-                            <tr>
-                              <th className="px-2.5 py-1.5 text-left">Ticker</th>
-                              <th className="px-2.5 py-1.5 text-right">Shares</th>
-                              <th className="px-2.5 py-1.5 text-right">Avg Cost</th>
-                              <th className="px-2.5 py-1.5 text-right">Total USD</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#1C1C20]">
-                            {pastePreview.rows.map((r, i) => (
-                              <tr key={i}>
-                                <td className="px-2.5 py-1.5 font-semibold text-[#F4F4F5]">
-                                  {r.ticker}
-                                </td>
-                                <td className="px-2.5 py-1 text-right">
-                                  <input
-                                    type="number"
-                                    step="0.0001"
-                                    value={r.shares}
-                                    onChange={(e) =>
-                                      updateParsedRow(setPastePreview, i, "shares", e.target.value)
-                                    }
-                                    className="w-24 rounded border border-[#2E2E34] bg-[#0A0A0B] px-1.5 py-0.5 text-right num text-[#F4F4F5]"
-                                  />
-                                </td>
-                                <td className="px-2.5 py-1 text-right">
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    value={r.price_usd}
-                                    onChange={(e) =>
-                                      updateParsedRow(
-                                        setPastePreview,
-                                        i,
-                                        "price_usd",
-                                        e.target.value
-                                      )
-                                    }
-                                    className="w-24 rounded border border-[#2E2E34] bg-[#0A0A0B] px-1.5 py-0.5 text-right num text-[#F4F4F5]"
-                                  />
-                                </td>
-                                <td className="px-2.5 py-1.5 text-right num text-[#A1A1AA]">
-                                  {fmtUSD(r.amount_usd)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <div className="space-y-1.5">
+                        {pastePreview.rows.map((r, i) => (
+                          <div key={i} className="flex items-center justify-between gap-2 text-[12px] num">
+                            <span className="font-semibold text-[#F3F2EE] w-14">{r.ticker}</span>
+                            <input
+                              type="number"
+                              step="0.0001"
+                              value={r.shares}
+                              onChange={(e) =>
+                                updateParsedRow(setPastePreview, i, "shares", e.target.value)
+                              }
+                              className="w-20 rounded-lg border border-white/[0.08] bg-[#151615] px-2 py-1 text-right text-[#F3F2EE]"
+                            />
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={r.price_usd}
+                              onChange={(e) =>
+                                updateParsedRow(setPastePreview, i, "price_usd", e.target.value)
+                              }
+                              className="w-20 rounded-lg border border-white/[0.08] bg-[#151615] px-2 py-1 text-right text-[#F3F2EE]"
+                            />
+                            <span className="text-[#8E8C85]">{fmtUSD(r.amount_usd)}</span>
+                          </div>
+                        ))}
                       </div>
                       <button
-                        onClick={() =>
-                          handleCommitParsed(pastePreview, pasteReplace, "smart_paste")
-                        }
+                        onClick={() => handleCommitParsed(pastePreview, pasteReplace, "smart_paste")}
                         disabled={busy}
-                        className="rounded-md bg-[#10B981] px-4 py-2 text-xs font-medium text-[#052016]"
+                        className="w-full rounded-xl bg-[#4CC38A] py-2.5 font-semibold text-[#0B1B12]"
                       >
                         ยืนยันนำเข้า {pastePreview.rows.length} รายการ
                       </button>
@@ -721,10 +743,7 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
           )}
 
           {channel === "file" && (
-            <div className="space-y-4 text-xs">
-              <div className="text-[#A1A1AA]">
-                รองรับไฟล์ Dime! Monthly Statement (.pdf), Confirmation Note (.pdf / .eml), CSV หรือรูปแคปหน้าจอ (.png/.jpg)
-              </div>
+            <div className="space-y-3.5">
               <input
                 type="file"
                 accept=".pdf,.eml,.csv,.png,.jpg,.jpeg,.webp"
@@ -732,50 +751,55 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
                   setUploadFile(e.target.files?.[0] || null);
                   setFilePreview(null);
                 }}
-                className="block w-full text-xs text-[#A1A1AA] file:mr-3 file:rounded-md file:border file:border-[#2E2E34] file:bg-[#18181B] file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[#F4F4F5]"
+                className="block w-full text-[13px] text-[#8E8C85] file:mr-3 file:rounded-xl file:border file:border-white/[0.08] file:bg-[#1C1E1C] file:px-3.5 file:py-2 file:text-[13px] file:font-medium file:text-[#F3F2EE]"
               />
               {isPdfOrEml(uploadFile) && (
                 <input
                   type="password"
-                  placeholder="รหัสเปิดไฟล์ PDF (DDMMYYYY พ.ศ. หรือ ค.ศ.)"
+                  placeholder="รหัสเปิด PDF (DDMMYYYY พ.ศ. หรือ ค.ศ.)"
                   value={filePdfPw}
                   onChange={(e) => setFilePdfPw(e.target.value)}
-                  className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5]"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE]"
                 />
               )}
               {isImageFile(uploadFile) && (
                 <input
                   type="password"
-                  placeholder="Gemini API Key (สำหรับอ่านรูปแคปหน้าจอ)"
+                  placeholder="Gemini API Key (อ่านรูปแคปหน้าจอ)"
                   value={geminiKey}
                   onChange={(e) => setGeminiKey(e.target.value)}
-                  className="w-full rounded-md border border-[#2E2E34] bg-[#0A0A0B] px-3 py-2 text-[#F4F4F5]"
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#0D0E0D] px-3 py-2.5 text-[#F3F2EE]"
                 />
               )}
               <button
                 onClick={handleFilePreview}
                 disabled={busy || !uploadFile}
-                className="rounded-md bg-[#F4F4F5] px-4 py-2 font-medium text-[#0A0A0B] hover:bg-white disabled:opacity-50"
+                className="w-full rounded-xl bg-[#F3F2EE] py-3 font-semibold text-[#0D0E0D] disabled:opacity-50"
               >
-                {busy ? "กำลังอ่านไฟล์..." : "ตรวจสอบรายการในไฟล์"}
+                {busy ? "กำลังอ่านไฟล์..." : "ตรวจสอบไฟล์"}
               </button>
 
               {filePreview && (
-                <div className="rounded-md border border-[#232327] bg-[#0D0D0F] p-4 space-y-3">
+                <div className="rounded-xl border border-white/[0.06] bg-[#101110] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium text-[#F4F4F5]">
+                    <span className="font-medium text-[#F3F2EE]">
                       พบ {filePreview.rows.length} รายการ
                     </span>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#A1A1AA]">
+                    <label className="flex items-center gap-1.5 text-[12px] text-[#C5C2BA]">
                       <input
                         type="checkbox"
                         checked={fileReplace}
                         onChange={(e) => setFileReplace(e.target.checked)}
-                        className="accent-[#10B981]"
+                        className="accent-[#4CC38A]"
                       />
-                      แทนที่พอร์ตเดิมทั้งหมด
+                      แทนที่พอร์ตเดิม
                     </label>
                   </div>
+                  {filePreview.warnings.map((w, i) => (
+                    <div key={i} className="text-[12px] text-[#D9A74A]">
+                      • {w}
+                    </div>
+                  ))}
                   {filePreview.rows.length > 0 && (
                     <button
                       onClick={() =>
@@ -786,7 +810,7 @@ export default function DimeConnectModal({ open, snapshot, onClose, onSynced }: 
                         )
                       }
                       disabled={busy}
-                      className="rounded-md bg-[#10B981] px-4 py-2 font-medium text-[#052016]"
+                      className="w-full rounded-xl bg-[#4CC38A] py-2.5 font-semibold text-[#0B1B12]"
                     >
                       ยืนยันนำเข้า {filePreview.rows.length} รายการ
                     </button>
