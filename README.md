@@ -6,7 +6,7 @@
 
 ## แอป Android
 
-ดาวน์โหลดไฟล์ `ChuaiJad-v1.0.apk` ได้จากหน้า [GitHub Releases](https://github.com/pakornsr/chuaijad-app/releases) แล้วติดตั้งได้เลย ตัวแอปทำงานแบบ Standalone บนมือถือ:
+ดาวน์โหลดไฟล์ `ChuaiJad-v1.0.apk` ได้จากหน้า [GitHub Releases](https://github.com/pakornsr/chuaijad-app/releases) แล้วติดตั้งบนมือถือ:
 
 - คำนวณคะแนนหุ้น, Fair Value 3 โมเดล, แผนปรับพอร์ต, XIRR และ Backtest ในเครื่อง
 - ดึงราคาหุ้น US, เป้าหมายนักวิเคราะห์ และอัตราแลกเปลี่ยน USD/THB จาก Yahoo Finance โดยตรง
